@@ -2141,8 +2141,14 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
       source.destroy = () => {
         const unfinishedIterator = iterator;
         iterator = null;
-        if (unfinishedIterator !== null && isFunction(unfinishedIterator.return))
-          unfinishedIterator.return();
+        if (unfinishedIterator !== null && isFunction(unfinishedIterator.return)) {
+          try {
+            unfinishedIterator.return();
+          }
+          catch (error) {
+            this.emit('error', error);
+          }
+        }
       };
     }
     // Process any other readable source
@@ -2201,6 +2207,7 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
   @function
   @param [source] The source this iterator generates items from
   @param {object} [options] Settings of the iterator
+  @param {boolean} [options.destroySource=true] Whether the source should be destroyed when this iterator is closed or destroyed; an unfinished sync iterator is closed with `return()`
   @returns {module:asynciterator.AsyncIterator} A new iterator with the items from the given iterator
 */
 export function wrap<T>(source?: MaybePromise<IterableSource<T>> | null,

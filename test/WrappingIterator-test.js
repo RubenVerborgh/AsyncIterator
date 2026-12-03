@@ -757,4 +757,19 @@ describe('wrap', () => {
       source.return.should.not.have.been.called;
     });
   });
+
+  describe('with an iterator source whose return throws', () => {
+    it('should emit the error and still end when closed early', done => {
+      const returnError = new Error('return failed');
+      const iterator = wrap({ next: () => ({ value: 1 }), return: () => { throw returnError; } });
+      const emittedErrors = [];
+      iterator.read();
+      iterator.on('error', error => emittedErrors.push(error));
+      iterator.on('end', () => {
+        emittedErrors.should.deep.equal([returnError]);
+        done();
+      });
+      iterator.close();
+    });
+  });
 });
