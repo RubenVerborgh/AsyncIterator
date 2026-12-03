@@ -2136,6 +2136,12 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
         }
         return null;
       };
+      // Close an unfinished iterator, as `for...of` does on `break`
+      source.destroy = () => {
+        const unfinishedIterator = iterator;
+        iterator = null;
+        unfinishedIterator?.return?.();
+      };
     }
     // Process any other readable source
     else {
