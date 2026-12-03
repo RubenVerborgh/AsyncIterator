@@ -706,60 +706,53 @@ describe('wrap', () => {
     });
   });
 
-  describe('with a generator source that is ended early', () => {
-    let generatorCleanedUp;
-    function * generateNumbers() {
-      try {
+  describe('with a generator source', () => {
+    let source;
+    beforeEach(() => {
+      source = (function * () {
         yield 1;
         yield 2;
-      }
-      finally {
-        generatorCleanedUp = true;
-      }
-    }
-
-    beforeEach(() => {
-      generatorCleanedUp = false;
+      }());
+      sinon.spy(source, 'return');
     });
 
-    it('should clean up the generator when destroyed', () => {
-      const iterator = wrap(generateNumbers());
+    it('should return the generator when destroyed early', () => {
+      const iterator = wrap(source);
       iterator.read();
       iterator.destroy();
-      generatorCleanedUp.should.be.true;
+      source.return.should.have.been.calledOnce;
     });
 
-    it('should clean up the generator when closed', done => {
-      const iterator = wrap(generateNumbers());
+    it('should return the generator when closed early', done => {
+      const iterator = wrap(source);
       iterator.read();
       iterator.on('end', () => {
-        generatorCleanedUp.should.be.true;
+        source.return.should.have.been.calledOnce;
         done();
       });
       iterator.close();
     });
 
     it('should return the generator when destroyed before its promise resolves', async () => {
-      const source = generateNumbers();
-      sinon.spy(source, 'return');
       const sourcePromise = Promise.resolve(source);
       wrap(sourcePromise).destroy();
       await sourcePromise;
       source.return.should.have.been.calledOnce;
     });
 
-    it('should not clean up the generator when destroySource is false', () => {
-      const iterator = wrap(generateNumbers(), { destroySource: false });
+    it('should return the generator when wrapped with buffering options and destroyed early', () => {
+      wrap(source, { maxBufferSize: 1 }).destroy();
+      source.return.should.have.been.calledOnce;
+    });
+
+    it('should not return the generator when destroySource is false', () => {
+      const iterator = wrap(source, { destroySource: false });
       iterator.read();
       iterator.destroy();
-      generatorCleanedUp.should.be.false;
+      source.return.should.not.have.been.called;
     });
-  });
 
-  describe('with an iterator source that ends by itself', () => {
-    it('should not call return on the iterator', async () => {
-      const source = [1, 2][Symbol.iterator]();
-      source.return = sinon.spy();
+    it('should not return the generator when it ends by itself', async () => {
       expect(await wrap(source).toArray()).to.deep.equal([1, 2]);
       source.return.should.not.have.been.called;
     });
