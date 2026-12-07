@@ -1566,6 +1566,73 @@ describe('TransformIterator', () => {
     });
   });
 
+  describe('A TransformIterator that synchronously transforms items', () => {
+    let iterator, source;
+    before(done => {
+      source = new ArrayIterator([1, 2, 3, 4, 5, 6]);
+      iterator = new TransformIterator(source, { autoStart: false });
+      iterator._transform = sinon.spy((item, next, push) => {
+        push(item * 2);
+        next();
+      });
+      scheduleTask(done);
+    });
+
+    describe('after a first read', () => {
+      before(done => {
+        expect(iterator.read()).to.be.null;
+        scheduleTask(done);
+      });
+
+      it('should have transformed items until the buffer was full in a single task', () => {
+        iterator._transform.should.have.callCount(4);
+      });
+    });
+
+    describe('when reading all items', () => {
+      const items = [];
+      before(done => {
+        iterator.on('data', item => { items.push(item); });
+        iterator.on('end', done);
+      });
+
+      it('should return the transformed items', () => {
+        items.should.deep.equal([2, 4, 6, 8, 10, 12]);
+      });
+    });
+  });
+
+
+  describe('A TransformIterator that transforms items without a source', () => {
+    let iterator;
+    before(() => {
+      let i = 0;
+      iterator = new TransformIterator();
+      iterator._readAndTransform = function (next, done) {
+        if (i < 6) {
+          this._push(i++);
+          next();
+        }
+        else {
+          this.close();
+          done();
+        }
+      };
+    });
+
+    describe('when reading items', () => {
+      const items = [];
+      before(done => {
+        iterator.on('data', item => { items.push(item); });
+        iterator.on('end', done);
+      });
+
+      it('should return all items', () => {
+        items.should.deep.equal([0, 1, 2, 3, 4, 5]);
+      });
+    });
+  });
+
   describe('Two transformers in sequence with autostart', () => {
     let source, transform1, transform2, callback;
     before(() => {
