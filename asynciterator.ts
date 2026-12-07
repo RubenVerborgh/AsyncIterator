@@ -986,7 +986,7 @@ function ensureSourceAvailable<S>(source?: AsyncIterator<S>, allowDestination = 
   @extends module:asynciterator.AsyncIterator
 */
 export class BufferedIterator<T> extends AsyncIterator<T> {
-  private _buffer: LinkedList<T> = new LinkedList<T>();
+  protected _buffer: LinkedList<T> = new LinkedList<T>();
   private _maxBufferSize = 4;
   protected _reading = true;
   protected _pushedCount = 0;
@@ -1269,6 +1269,8 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   protected _boundPush = (item: D) => this._push(item);
   protected _transforming = false;
   protected _transformed = false;
+  private _fillPending = false;
+  private _fillScheduled = false;
 
   /**
     Creates a new `TransformIterator`.
@@ -1401,6 +1403,88 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
     // Continue in a new task, such that transformations without results do not block other tasks
     if (this._transformed)
       taskScheduler(() => this._transformLoop(next, done));
+  }
+
+  /**
+    Tries to read the next item from the iterator.
+    If no items are buffered and items can be read directly from the source,
+    the next item is read from the source without buffering it.
+    @returns {object?} The next item, or `null` if none is available
+  */
+  read(): D | null {
+    const { _source: source } = this;
+    if (source && this._state === OPEN && this._buffer.empty && !this._transforming && this._canReadDirectly()) {
+      this._sourceStarted = true;
+      // Unless a fill is pending, the source had no items at the last read,
+      // so it will emit `readable` (which fills the buffer) once it has
+      if (!this.readable && !this._reading)
+        return null;
+      const item = this._readDirectly(source);
+      if (item !== null) {
+        // The item did not pass through the buffer, which would have emitted `readable`,
+        // so other consumers that received `null` before must be notified
+        if (!this.readable)
+          this.readable = true;
+        return item;
+      }
+      // The source has no items now, and it will emit `readable` (which fills the buffer) once it has,
+      // so a scheduled fill would only read it in vain
+      if (this._state === OPEN) {
+        if (this._fillPending) {
+          this._fillPending = false;
+          this._reading = false;
+        }
+        this.readable = false;
+        return null;
+      }
+    }
+    return super.read();
+  }
+
+  /**
+    Determines whether items can currently be read directly from the source,
+    which is the case if they are pushed as-is.
+    @protected
+  */
+  protected _canReadDirectly() {
+    const { prototype } = TransformIterator;
+    return this._transform === prototype._transform && this._read === prototype._read &&
+      this._readAndTransform === prototype._readAndTransform &&
+      this._optionalTransform === prototype._optionalTransform && this._push === prototype._push;
+  }
+
+  /**
+    Reads the next item directly from the source.
+    @protected
+    @param {module:asynciterator.AsyncIterator} source The source to read from
+    @returns {object?} The next item, or `null` if none is available
+  */
+  protected _readDirectly(source: AsyncIterator<S>): D | null {
+    return source.read() as any as D | null;
+  }
+
+  /**
+    Schedules `_fillBuffer` asynchronously.
+  */
+  protected _fillBufferAsync() {
+    // Acquire reading lock to avoid recursive reads
+    if (!this._reading) {
+      this._reading = true;
+      this._fillPending = true;
+      // Reuse a scheduled task of which the fill was cancelled
+      if (!this._fillScheduled) {
+        this._fillScheduled = true;
+        taskScheduler(() => {
+          this._fillScheduled = false;
+          if (this._fillPending) {
+            // Release reading lock so `_fillBuffer` can take it
+            this._fillPending = false;
+            this._reading = false;
+            this._fillBuffer();
+          }
+        });
+      }
+    }
   }
 
   /**
@@ -1617,6 +1701,44 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
         this.close();
     }
     done();
+  }
+
+  /**
+    Determines whether items can currently be read directly from the source,
+    which is the case if they are not transformed asynchronously.
+    @protected
+  */
+  protected _canReadDirectly() {
+    const { prototype } = SimpleTransformIterator;
+    return this._limit !== 0 && !isFunction(this._transform) && this._read === prototype._read &&
+      this._readAndTransformSimple === prototype._readAndTransformSimple && this._push === prototype._push;
+  }
+
+  /**
+    Reads the next item directly from the source.
+    @protected
+    @param {module:asynciterator.AsyncIterator} source The source to read from
+    @returns {object?} The next item, or `null` if none is available
+  */
+  protected _readDirectly(source: AsyncIterator<S>): D | null {
+    let item;
+    while (!this.closed && (item = source.read()) !== null) {
+      // Verify the item passes the filter and we've reached the offset
+      if (!this._filter(item) || this._offset !== 0 && this._offset--)
+        continue;
+
+      // Synchronously map the item, using the original item if the mapping was optional
+      let mappedItem = typeof this._map === 'undefined' ? item as any as D : this._map(item);
+      if (mappedItem === null && this._optional)
+        mappedItem = item as any as D;
+
+      // Stop when we've reached the limit
+      if (--this._limit === 0)
+        this.close();
+      if (mappedItem !== null)
+        return mappedItem;
+    }
+    return null;
   }
 
   // Prepends items to the iterator
