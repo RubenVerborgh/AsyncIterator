@@ -1566,6 +1566,175 @@ describe('TransformIterator', () => {
     });
   });
 
+  describe('A TransformIterator that does not transform items', () => {
+    let iterator, source;
+    before(done => {
+      source = new ArrayIterator([1, 2, 3]);
+      sinon.spy(source, 'read');
+      iterator = new TransformIterator(source, { autoStart: false });
+      captureEvents(iterator, 'readable', 'end');
+      scheduleTask(done);
+    });
+
+    describe('when reading items synchronously', () => {
+      const items = [];
+      before(() => {
+        let item;
+        while ((item = iterator.read()) !== null)
+          items.push(item);
+      });
+
+      it('should return all items', () => {
+        items.should.deep.equal([1, 2, 3]);
+      });
+
+      it('should have read the items directly from the source', () => {
+        source.read.should.have.callCount(4);
+        iterator._buffer.length.should.equal(0);
+      });
+
+      it('should not be readable', () => {
+        iterator.readable.should.be.false;
+      });
+    });
+
+    describe('after the source has ended', () => {
+      before(done => {
+        if (iterator.ended)
+          done();
+        else
+          iterator.on('end', done);
+      });
+
+      it('should have emitted the `end` event', () => {
+        iterator._eventCounts.end.should.equal(1);
+      });
+
+      it('should not have read the source again', () => {
+        source.read.should.have.callCount(4);
+      });
+    });
+  });
+
+  describe('A TransformIterator that does not transform items with a pending fill', () => {
+    let source;
+    const items = [];
+    before(done => {
+      const sourceItems = [1];
+      source = new AsyncIterator();
+      source.read = sinon.spy(() => {
+        if (sourceItems.length > 0)
+          return sourceItems.shift();
+        source.readable = false;
+        return null;
+      });
+      source.readable = true;
+      // The fill that pushes the only item schedules another fill, since the buffer is not half full
+      const iterator = new TransformIterator(source);
+      iterator.once('readable', () => {
+        let item;
+        while ((item = iterator.read()) !== null)
+          items.push(item);
+        setImmediate(done);
+      });
+    });
+
+    it('should return the item', () => {
+      items.should.deep.equal([1]);
+    });
+
+    it('should not read the source again after it returned null', () => {
+      source.read.should.have.callCount(3);
+    });
+  });
+
+  describe('A TransformIterator that does not transform items of a source that is not always readable', () => {
+    let iterator, source;
+    const sourceItems = [1, 2];
+    before(done => {
+      source = new AsyncIterator();
+      source.read = sinon.spy(() => {
+        if (sourceItems.length > 0)
+          return sourceItems.shift();
+        source.readable = false;
+        return null;
+      });
+      source.readable = true;
+      iterator = new TransformIterator(source);
+      iterator.once('readable', done);
+    });
+
+    describe('after reading all items', () => {
+      const items = [];
+      before(done => {
+        let item;
+        while ((item = iterator.read()) !== null)
+          items.push(item);
+        scheduleTask(done);
+      });
+
+      it('should have returned all items', () => {
+        items.should.deep.equal([1, 2]);
+      });
+
+      it('should not be readable', () => {
+        iterator.readable.should.be.false;
+      });
+
+      it('should not read the source in vain after it returned null', () => {
+        source.read.should.have.callCount(4);
+      });
+    });
+
+    describe('after the source has new items', () => {
+      const items = [];
+      before(done => {
+        sourceItems.push(3, 4);
+        source.readable = true;
+        iterator.once('readable', () => {
+          let item;
+          while ((item = iterator.read()) !== null)
+            items.push(item);
+          done();
+        });
+      });
+
+      it('should return the new items', () => {
+        items.should.deep.equal([3, 4]);
+      });
+    });
+
+    describe('when reading a new item before the source emits `readable`', () => {
+      let item, readableEvents = 0;
+      before(done => {
+        iterator.on('readable', () => readableEvents++);
+        sourceItems.push(5);
+        source.readable = true;
+        item = iterator.read();
+        setImmediate(done);
+      });
+
+      it('should return the new item', () => {
+        item.should.equal(5);
+      });
+
+      it('should have become readable to notify other consumers', () => {
+        readableEvents.should.equal(1);
+      });
+    });
+
+    describe('after the source ends', () => {
+      before(done => {
+        iterator.on('end', done);
+        source.close();
+      });
+
+      it('should have ended', () => {
+        iterator.ended.should.be.true;
+      });
+    });
+  });
+
   describe('A TransformIterator that synchronously transforms items', () => {
     let iterator, source;
     before(done => {
@@ -1602,6 +1771,28 @@ describe('TransformIterator', () => {
     });
   });
 
+  describe('A TransformIterator that pushes items differently', () => {
+    let iterator, source;
+    before(() => {
+      source = new ArrayIterator([1, 2, 3]);
+      iterator = new TransformIterator(source);
+      iterator._push = function (item) {
+        BufferedIterator.prototype._push.call(this, item * 10);
+      };
+    });
+
+    describe('when reading items', () => {
+      const items = [];
+      before(done => {
+        iterator.on('data', item => { items.push(item); });
+        iterator.on('end', done);
+      });
+
+      it('should return the items it pushed', () => {
+        items.should.deep.equal([10, 20, 30]);
+      });
+    });
+  });
 
   describe('A TransformIterator that transforms items without a source', () => {
     let iterator;

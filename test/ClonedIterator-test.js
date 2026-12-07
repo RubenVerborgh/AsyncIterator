@@ -974,6 +974,58 @@ describe('ClonedIterator', () => {
       });
     });
   });
+
+  describe('Cloning a TransformIterator that does not transform items', () => {
+    let source, clone1, clone2;
+    const sourceItems = [];
+    before(done => {
+      source = new AsyncIterator();
+      source.read = () => {
+        if (sourceItems.length > 0)
+          return sourceItems.shift();
+        source.readable = false;
+        return null;
+      };
+      const iterator = new TransformIterator(source);
+      clone1 = iterator.clone();
+      clone2 = iterator.clone();
+      setImmediate(done);
+    });
+
+    describe('when both clones read before the source has items', () => {
+      before(() => {
+        expect(clone1.read()).to.be.null;
+        expect(clone2.read()).to.be.null;
+      });
+
+      it('should make both clones non-readable', () => {
+        clone1.readable.should.be.false;
+        clone2.readable.should.be.false;
+      });
+    });
+
+    describe('when one clone reads an item before the source emits `readable`', () => {
+      let item;
+      before(done => {
+        sourceItems.push('a');
+        source.readable = true;
+        item = clone1.read();
+        setImmediate(done);
+      });
+
+      it('should return the item to that clone', () => {
+        item.should.equal('a');
+      });
+
+      it('should make the other clone readable', () => {
+        clone2.readable.should.be.true;
+      });
+
+      it('should return the item to the other clone', () => {
+        clone2.read().should.equal('a');
+      });
+    });
+  });
 });
 
 // Returns a wrapper function that remembers its return value for subsequent calls

@@ -1089,6 +1089,83 @@ describe('SimpleTransformIterator', () => {
     });
   });
 
+  describe('A SimpleTransformIterator that reads items directly from its source', () => {
+    let iterator, source;
+    before(done => {
+      source = new IntegerIterator({ start: 1, end: 20 });
+      sinon.spy(source, 'read');
+      iterator = new SimpleTransformIterator(source, {
+        autoStart: false,
+        filter: item => item % 2 === 0,
+        offset: 2,
+        limit: 5,
+        map: item => item === 8 ? null : item * 10,
+      });
+      captureEvents(iterator, 'end');
+      scheduleTask(done);
+    });
+
+    describe('when reading items synchronously', () => {
+      const items = [];
+      before(() => {
+        let item;
+        while ((item = iterator.read()) !== null)
+          items.push(item);
+      });
+
+      it('should return the filtered, mapped items within the bounds', () => {
+        items.should.deep.equal([60, 100, 120, 140]);
+      });
+
+      it('should have read the source until the limit was reached', () => {
+        source.read.should.have.callCount(14);
+        iterator._buffer.length.should.equal(0);
+      });
+    });
+
+    describe('after reading all items', () => {
+      before(done => {
+        if (iterator.ended)
+          done();
+        else
+          iterator.on('end', done);
+      });
+
+      it('should have emitted the `end` event', () => {
+        iterator._eventCounts.end.should.equal(1);
+      });
+    });
+  });
+
+  describe('A SimpleTransformIterator that reads items directly from its source with optional set to true', () => {
+    let iterator, source;
+    before(done => {
+      source = new IntegerIterator({ start: 1, end: 20 });
+      iterator = new SimpleTransformIterator(source, {
+        autoStart: false,
+        optional: true,
+        filter: item => item % 2 === 0,
+        offset: 2,
+        limit: 5,
+        map: item => item === 8 ? null : item * 10,
+      });
+      scheduleTask(done);
+    });
+
+    describe('when reading items synchronously', () => {
+      const items = [];
+      before(() => {
+        let item;
+        while ((item = iterator.read()) !== null)
+          items.push(item);
+      });
+
+      it('should return the original items that were mapped to null', () => {
+        items.should.deep.equal([60, 8, 100, 120, 140]);
+      });
+    });
+  });
+
   describe('The AsyncIterator#prepend function', () => {
     it('should be a function', () => {
       expect(AsyncIterator.prototype.prepend).to.be.a('function');
