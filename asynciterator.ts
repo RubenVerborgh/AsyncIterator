@@ -394,7 +394,7 @@ export class AsyncIterator<T> extends EventEmitter implements AsyncIterable<T> {
       // Remove _propertyCallbacks if no pending callbacks are left
       for (propertyName in propertyCallbacks)
         return;
-      delete this._propertyCallbacks;
+      this._propertyCallbacks = undefined;
     }
   }
 
@@ -1327,7 +1327,7 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
     if (isFunction(this._createSource)) {
       // Assign the source after resolving
       Promise.resolve(this._createSource()).then(source => {
-        delete this._createSource;
+        this._createSource = undefined;
         this.source = source;
         this._fillBuffer();
       }, error => this.emit('error', error));
@@ -1565,13 +1565,13 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
   // Prepends items to the iterator
   protected _begin(done: () => void) {
     this._insert(this._prepender, done);
-    delete this._prepender;
+    this._prepender = undefined;
   }
 
   // Appends items to the iterator
   protected _flush(done: () => void) {
     this._insert(this._appender, done);
-    delete this._appender;
+    this._appender = undefined;
   }
 
   // Inserts items in the iterator
@@ -1763,7 +1763,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
 
     // Close immediately if done
     if (sources.done) {
-      delete this._pending;
+      this._pending = undefined;
       this.close();
     }
     // Otherwise, set up source reading
@@ -1773,7 +1773,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
         this._fillBufferAsync();
       });
       sources.on('end', () => {
-        delete this._pending;
+        this._pending = undefined;
         this._fillBuffer();
       });
     }
@@ -1842,7 +1842,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
       // Also close the sources stream if applicable
       if (this._pending) {
         this._pending!.sources!.destroy();
-        delete this._pending;
+        this._pending = undefined;
       }
     }
   }
