@@ -1770,6 +1770,93 @@ describe('TransformIterator', () => {
     });
   });
 
+  describe('A TransformIterator that does not transform items with buffered items', () => {
+    let iterator, source;
+    before(done => {
+      source = new ArrayIterator([1, 2, 3, 4, 5, 6, 7, 8]);
+      iterator = new TransformIterator(source);
+      iterator.once('readable', done);
+    });
+
+    describe('after reading a buffered item', () => {
+      let item;
+      before(done => {
+        item = iterator.read();
+        scheduleTask(done);
+      });
+
+      it('should return the first item', () => {
+        item.should.equal(1);
+      });
+
+      it('should not have refilled the buffer', () => {
+        iterator._buffer.length.should.equal(3);
+      });
+    });
+
+    describe('after reading beyond the buffered items', () => {
+      const items = [];
+      before(() => {
+        for (let i = 0; i < 5; i++)
+          items.push(iterator.read());
+      });
+
+      it('should return the next items', () => {
+        items.should.deep.equal([2, 3, 4, 5, 6]);
+      });
+
+      it('should have read the items after the buffered items directly from the source', () => {
+        iterator._buffer.length.should.equal(0);
+      });
+    });
+  });
+
+  describe('A TransformIterator that starts transforming items after reading buffered items', () => {
+    let iterator;
+    const items = [];
+    before(done => {
+      iterator = new TransformIterator(new ArrayIterator([1, 2, 3, 4, 5, 6, 7, 8]));
+      iterator.once('readable', () => {
+        items.push(iterator.read());
+        iterator._transform = (item, next, push) => {
+          push(item * 10);
+          next();
+        };
+        iterator.on('data', item => items.push(item));
+        iterator.on('end', done);
+      });
+    });
+
+    it('should transform the items that were not buffered yet', () => {
+      items.should.deep.equal([1, 2, 3, 4, 50, 60, 70, 80]);
+    });
+  });
+
+  describe('A TransformIterator that does not transform items with a buffer larger than the default', () => {
+    let iterator, source;
+    before(done => {
+      source = new ArrayIterator([1, 2, 3, 4, 5, 6, 7, 8]);
+      iterator = new TransformIterator(source, { maxBufferSize: 6 });
+      iterator.once('readable', done);
+    });
+
+    describe('after reading a buffered item', () => {
+      let item;
+      before(done => {
+        item = iterator.read();
+        scheduleTask(done);
+      });
+
+      it('should return the first item', () => {
+        item.should.equal(1);
+      });
+
+      it('should have refilled the buffer', () => {
+        iterator._buffer.length.should.equal(6);
+      });
+    });
+  });
+
   describe('A TransformIterator that synchronously transforms items', () => {
     let iterator, source;
     before(done => {

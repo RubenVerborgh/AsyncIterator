@@ -1413,8 +1413,12 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   */
   read(): D | null {
     const { _source: source } = this;
-    if (source && this._state === OPEN && this._buffer.empty && !this._transforming && this._canReadDirectly()) {
+    if (source && this._state === OPEN && !this._transforming && this._canReadDirectly()) {
       this._sourceStarted = true;
+      // Only buffers larger than the default are refilled, as they preload items on purpose
+      const buffer = this._buffer;
+      if (!buffer.empty)
+        return this.maxBufferSize <= 4 ? buffer.shift()! : super.read();
       // Unless a fill is pending, the source had no items at the last read,
       // so it will emit `readable` (which fills the buffer) once it has
       if (!this.readable && !this._reading)
