@@ -10,6 +10,9 @@ import type { Task, TaskScheduler } from './taskscheduler';
 
 let taskScheduler: TaskScheduler = createTaskScheduler();
 
+// The number of items a TransformIterator transforms synchronously before continuing in a new task
+const MAX_SYNCHRONOUS_TRANSFORMS = 100;
+
 // Export utilities for reuse
 export { LinkedList };
 
@@ -1254,6 +1257,8 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   protected _destroySource: boolean;
   protected _optional: boolean;
   protected _boundPush = (item: D) => this._push(item);
+  protected _transforming = false;
+  protected _transformed = false;
 
   /**
     Creates a new `TransformIterator`.
@@ -1354,12 +1359,40 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   protected _read(count: number, done: () => void) {
     const next = () => {
       // Continue transforming until at least `count` items have been pushed
-      if (this._pushedCount < count && !this.closed)
-        taskScheduler(() => this._readAndTransform(next, done));
-      else
+      if (this._pushedCount >= count || this.closed)
         done();
+      else if (!this._continueSynchronously())
+        taskScheduler(() => this._transformLoop(next, done));
     };
-    this._readAndTransform(next, done);
+    this._transformLoop(next, done);
+  }
+
+  /**
+    Lets the running transformation loop, if any, transform the next item.
+    A closed source is not read again within the loop,
+    as it typically has no items left and is about to end.
+    @protected
+    @returns {boolean} Whether the running loop transforms the next item
+  */
+  protected _continueSynchronously() {
+    this._transformed = this._transforming && !this._source?.closed;
+    return this._transformed;
+  }
+
+  /**
+    Reads and transforms items for as long as transformations complete synchronously.
+  */
+  private _transformLoop(next: () => void, done: () => void) {
+    let remaining = MAX_SYNCHRONOUS_TRANSFORMS;
+    do {
+      this._transformed = false;
+      this._transforming = true;
+      this._readAndTransform(next, done);
+      this._transforming = false;
+    } while (this._transformed && --remaining !== 0);
+    // Continue in a new task, such that transformations without results do not block other tasks
+    if (this._transformed)
+      taskScheduler(() => this._transformLoop(next, done));
   }
 
   /**
@@ -1509,11 +1542,27 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
 
   /* Tries to read and transform items */
   protected _read(count: number, done: () => void) {
-    const next = () => this._readAndTransformSimple(count, nextAsync, done);
-    this._readAndTransformSimple(count, nextAsync, done);
-    function nextAsync() {
-      taskScheduler(next);
-    }
+    const next = () => {
+      if (!this._continueSynchronously())
+        taskScheduler(() => this._transformSimpleLoop(count, next, done));
+    };
+    this._transformSimpleLoop(count, next, done);
+  }
+
+  /**
+    Reads and transforms items for as long as transformations complete synchronously.
+  */
+  private _transformSimpleLoop(count: number, next: () => void, done: () => void) {
+    let remaining = MAX_SYNCHRONOUS_TRANSFORMS;
+    do {
+      this._transformed = false;
+      this._transforming = true;
+      this._readAndTransformSimple(count, next, done);
+      this._transforming = false;
+    } while (this._transformed && --remaining !== 0);
+    // Continue in a new task, such that transformations without results do not block other tasks
+    if (this._transformed)
+      taskScheduler(() => this._transformSimpleLoop(count, next, done));
   }
 
   /* Reads and transform items */
