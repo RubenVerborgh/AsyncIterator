@@ -1368,8 +1368,6 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
 
   /**
     Lets the running transformation loop, if any, transform the next item.
-    A closed source is not read again within the loop,
-    as it typically has no items left and is about to end.
     @protected
     @returns {boolean} Whether the running loop transforms the next item
   */
