@@ -760,7 +760,7 @@ export class ArrayIterator<T> extends AsyncIterator<T> {
         item = this._buffer[this._index++];
       // Close when all elements have been returned
       if (this._index === this._buffer.length) {
-        delete this._buffer;
+        this._buffer = undefined;
         this.close();
       }
       // Do need keep old items around indefinitely
@@ -779,7 +779,7 @@ export class ArrayIterator<T> extends AsyncIterator<T> {
 
   /* Called by {@link module:asynciterator.AsyncIterator#destroy} */
   protected _destroy(cause: Error | undefined, callback: (error?: Error) => void) {
-    delete this._buffer;
+    this._buffer = undefined;
     callback();
   }
 
@@ -949,7 +949,7 @@ export class MappingIterator<S, D = S> extends AsyncIterator<D> {
     this._source.removeListener('end', destinationClose);
     this._source.removeListener('error', destinationEmitError);
     this._source.removeListener('readable', destinationSetReadable);
-    delete this._source[DESTINATION];
+    this._source[DESTINATION] = undefined;
     if (this._destroySource)
       this._source.destroy();
     super._end(destroy);
@@ -1420,7 +1420,7 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
       source.removeListener('end', destinationCloseWhenDone);
       source.removeListener('error', destinationEmitError);
       source.removeListener('readable', destinationFillBuffer);
-      delete source[DESTINATION];
+      source[DESTINATION] = undefined;
       if (this._destroySource)
         source.destroy();
     }
@@ -2175,7 +2175,7 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
       this._source.removeListener('end', destinationClose);
       this._source.removeListener('error', destinationEmitError);
       this._source.removeListener('readable', destinationSetReadable);
-      delete this._source[DESTINATION];
+      this._source[DESTINATION] = undefined;
 
       if (this._destroySource && isFunction(this._source.destroy))
         this._source.destroy();
