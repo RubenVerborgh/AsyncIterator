@@ -508,6 +508,39 @@ describe('AsyncIterator', () => {
     });
   });
 
+  describe('A new AsyncIterator instance', () => {
+    it('should not be listening for the `newListener` event', () => {
+      EventEmitter.listenerCount(new AsyncIterator(), 'newListener').should.equal(0);
+    });
+  });
+
+  for (const method of ['on', 'addListener', 'prependListener', 'once', 'prependOnceListener']) {
+    describe(`An AsyncIterator instance with 2 items to which a data listener is added with ${method}`, () => {
+      const once = method === 'once' || method === 'prependOnceListener';
+      let iterator, dataListener;
+      before(() => {
+        const items = [1, 2];
+        iterator = new AsyncIterator();
+        iterator.readable = true;
+        iterator.read = () => items.shift() || null;
+        iterator[method]('data', dataListener = sinon.spy());
+      });
+
+      it(`should have emitted the \`data\` event ${once ? 'once' : 'for both items'}`, () => {
+        dataListener.should.have.been.calledWith(1);
+        dataListener.should.have.callCount(once ? 1 : 2);
+      });
+
+      it(`should have ${once ? 'no' : 'one'} \`readable\` listener`, () => {
+        EventEmitter.listenerCount(iterator, 'readable').should.equal(once ? 0 : 1);
+      });
+
+      it('should return the iterator when adding a listener', () => {
+        iterator[method]('end', () => { /* */ }).should.equal(iterator);
+      });
+    });
+  }
+
   describe('An AsyncIterator instance to which items are added', () => {
     const items = [];
     let iterator, dataListener1, dataListener2;
