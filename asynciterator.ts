@@ -1805,8 +1805,6 @@ export class UnionIterator<T> extends BufferedIterator<T> {
 
   // Removes sources that will no longer emit items
   protected _removeEmptySources() {
-    // Reading removes ended sources when it encounters them,
-    // which avoids traversing all sources whenever one of them ends
     this._fillBuffer();
   }
 
