@@ -986,7 +986,7 @@ function ensureSourceAvailable<S>(source?: AsyncIterator<S>, allowDestination = 
   @extends module:asynciterator.AsyncIterator
 */
 export class BufferedIterator<T> extends AsyncIterator<T> {
-  private _buffer: LinkedList<T> = new LinkedList<T>();
+  protected _buffer: LinkedList<T> = new LinkedList<T>();
   private _maxBufferSize = 4;
   protected _reading = true;
   protected _pushedCount = 0;
@@ -1404,6 +1404,59 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   }
 
   /**
+    Tries to read the next item from the iterator.
+    If no items are buffered and items can be read directly from the source,
+    the next item is read from the source without buffering it.
+    @returns {object?} The next item, or `null` if none is available
+  */
+  read(): D | null {
+    const { _source: source } = this;
+    if (source && this._state === OPEN && !this._transforming && this._canReadDirectly()) {
+      this._sourceStarted = true;
+      // Only buffers larger than the default are refilled, as they preload items on purpose
+      const buffer = this._buffer;
+      if (!buffer.empty)
+        return this.maxBufferSize <= 4 ? buffer.shift()! : super.read();
+      // Unless a fill is pending, the source only has items once it emits `readable`, which fills the buffer
+      if (!this.readable && !this._reading)
+        return null;
+      const item = this._readDirectly(source);
+      if (item !== null) {
+        // Notify consumers that read `null` before, as the buffer would have
+        if (!this.readable)
+          this.readable = true;
+        return item;
+      }
+      if (this._state === OPEN) {
+        this.readable = false;
+        return null;
+      }
+    }
+    return super.read();
+  }
+
+  /**
+    Determines whether items can currently be read directly from the source.
+    @protected
+  */
+  protected _canReadDirectly() {
+    const { prototype } = TransformIterator;
+    return this._transform === prototype._transform && this._read === prototype._read &&
+      this._readAndTransform === prototype._readAndTransform &&
+      this._optionalTransform === prototype._optionalTransform && this._push === prototype._push;
+  }
+
+  /**
+    Reads the next item directly from the source.
+    @protected
+    @param {module:asynciterator.AsyncIterator} source The source to read from
+    @returns {object?} The next item, or `null` if none is available
+  */
+  protected _readDirectly(source: AsyncIterator<S>): D | null {
+    return source.read() as any as D | null;
+  }
+
+  /**
     Reads a transforms an item
   */
   protected _readAndTransform(next: () => void, done: () => void) {
@@ -1617,6 +1670,43 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
         this.close();
     }
     done();
+  }
+
+  /**
+    Determines whether items can currently be read directly from the source.
+    @protected
+  */
+  protected _canReadDirectly() {
+    const { prototype } = SimpleTransformIterator;
+    return this._limit !== 0 && !isFunction(this._transform) && this._read === prototype._read &&
+      this._readAndTransformSimple === prototype._readAndTransformSimple && this._push === prototype._push;
+  }
+
+  /**
+    Reads the next item directly from the source.
+    @protected
+    @param {module:asynciterator.AsyncIterator} source The source to read from
+    @returns {object?} The next item, or `null` if none is available
+  */
+  protected _readDirectly(source: AsyncIterator<S>): D | null {
+    let item;
+    while (!this.closed && (item = source.read()) !== null) {
+      // Verify the item passes the filter and we've reached the offset
+      if (!this._filter(item) || this._offset !== 0 && this._offset--)
+        continue;
+
+      // Synchronously map the item, using the original item if the mapping was optional
+      let mappedItem = typeof this._map === 'undefined' ? item as any as D : this._map(item);
+      if (mappedItem === null && this._optional)
+        mappedItem = item as any as D;
+
+      // Stop when we've reached the limit
+      if (--this._limit === 0)
+        this.close();
+      if (mappedItem !== null)
+        return mappedItem;
+    }
+    return null;
   }
 
   // Prepends items to the iterator
