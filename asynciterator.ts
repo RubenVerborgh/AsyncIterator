@@ -1599,7 +1599,8 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
   @extends module:asynciterator.TransformIterator
 */
 export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
-  private _transformerQueue: { item: S | null, transformer: InternalSource<D> }[] = [];
+  private _transformerQueue: { item: S | null, transformer: InternalSource<D>, listening?: boolean }[] = [];
+  private _awaitingEvent = false;
 
   /**
    Creates a new `MultiTransformIterator`.
@@ -1657,12 +1658,10 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
       item = source.read();
       if (item === null)
         break;
-      // Create the transformer and listen to its events
+      // Create the transformer and listen to its errors
       const transformer = (this._createTransformer(item) ||
         new EmptyIterator()) as InternalSource<D>;
       transformer[DESTINATION] = this;
-      transformer.on('end', destinationFillBuffer);
-      transformer.on('readable', destinationFillBuffer);
       transformer.on('error', destinationEmitError);
       transformerQueue.push({ transformer, item });
     }
@@ -1671,6 +1670,12 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
     head = transformerQueue[0];
     if (head) {
       const { transformer } = head;
+      // Only the first transformer is read, so only its other events lead to new items
+      if (!head.listening) {
+        head.listening = true;
+        transformer.on('end', destinationFillBuffer);
+        transformer.on('readable', destinationFillBuffer);
+      }
       while (count-- > 0 && (item = transformer.read()) !== null) {
         this._push(item);
         // If a transformed item was pushed, no need to push the original anymore
@@ -1682,7 +1687,21 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
     else if (source && source.done) {
       this.close();
     }
+
+    // If the transformer or source had no items left (rather than `count` items being read),
+    // they will emit an event once they have, which fills the buffer
+    this._awaitingEvent = count >= 0;
     done();
+    this._awaitingEvent = false;
+  }
+
+  /**
+    Schedules `_fillBuffer` asynchronously,
+    unless the buffer will be filled by an event of the transformer or source.
+  */
+  protected _fillBufferAsync() {
+    if (!this._awaitingEvent)
+      super._fillBufferAsync();
   }
 
   /**
