@@ -92,8 +92,6 @@ export class AsyncIterator<T> extends EventEmitter implements AsyncIterable<T> {
     this._state = initialState;
   }
 
-  // Adding listeners is overridden to detect `data` listeners,
-  // since listening to `newListener` would emit an event for every added listener
   on(eventName: string | symbol, listener: (...args: any[]) => void) {
     super.on(eventName, listener);
     if (eventName === 'data')
