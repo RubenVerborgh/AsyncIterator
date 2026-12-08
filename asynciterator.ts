@@ -1786,7 +1786,6 @@ export class UnionIterator<T> extends BufferedIterator<T> {
       source = wrap<T>(source) as any as InternalSource<T>;
     if (!source.done) {
       // Insert the source after the last one
-      // (all sources are created with the same fields in the same order, such that they have the same shape)
       const first = this._sources;
       const added = { source, previous: first?.previous, next: first, nextProductive: undefined } as UnionSource<T>;
       if (!first) {
