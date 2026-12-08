@@ -90,7 +90,27 @@ export class AsyncIterator<T> extends EventEmitter implements AsyncIterable<T> {
   constructor(initialState = OPEN) {
     super();
     this._state = initialState;
-    this.on('newListener', waitForDataListener);
+  }
+
+  on(eventName: string | symbol, listener: (...args: any[]) => void) {
+    super.on(eventName, listener);
+    if (eventName === 'data')
+      waitForDataListener.call(this);
+    return this;
+  }
+
+  addListener(eventName: string | symbol, listener: (...args: any[]) => void) {
+    super.addListener(eventName, listener);
+    if (eventName === 'data')
+      waitForDataListener.call(this);
+    return this;
+  }
+
+  prependListener(eventName: string | symbol, listener: (...args: any[]) => void) {
+    super.prependListener(eventName, listener);
+    if (eventName === 'data')
+      waitForDataListener.call(this);
+    return this;
   }
 
   /**
@@ -642,10 +662,9 @@ export class AsyncIterator<T> extends EventEmitter implements AsyncIterable<T> {
 }
 
 // Starts emitting `data` events when `data` listeners are added
-function waitForDataListener(this: AsyncIterator<any>, eventName: string) {
-  if (eventName === 'data') {
-    this.removeListener('newListener', waitForDataListener);
-    addSingleListener(this, 'readable', emitData);
+function waitForDataListener(this: AsyncIterator<any>) {
+  if (!this.listeners('readable').includes(emitData)) {
+    this.on('readable', emitData);
     if (this.readable)
       taskScheduler(() => emitData.call(this));
   }
@@ -657,17 +676,8 @@ function emitData(this: AsyncIterator<any>) {
   while (this.listenerCount('data') !== 0 && (item = this.read()) !== null)
     this.emit('data', item);
   // Stop draining the source if there are no more `data` listeners
-  if (this.listenerCount('data') === 0 && !this.done) {
+  if (this.listenerCount('data') === 0 && !this.done)
     this.removeListener('readable', emitData);
-    addSingleListener(this, 'newListener', waitForDataListener);
-  }
-}
-
-// Adds the listener to the event, if it has not been added previously.
-function addSingleListener(source: EventEmitter, eventName: string,
-                           listener: (...args: any[]) => void) {
-  if (!source.listeners(eventName).includes(listener))
-    source.on(eventName, listener);
 }
 
 
