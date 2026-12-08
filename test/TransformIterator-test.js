@@ -360,7 +360,7 @@ describe('TransformIterator', () => {
       });
 
       it('should remove itself as destination from the source', () => {
-        source.should.not.have.key(DESTINATION);
+        expect(source[DESTINATION]).to.be.undefined;
       });
     });
   });
@@ -467,7 +467,7 @@ describe('TransformIterator', () => {
       });
 
       it('should remove itself as destination from the source', () => {
-        source.should.not.have.key(DESTINATION);
+        expect(source[DESTINATION]).to.be.undefined;
       });
     });
   });
@@ -576,7 +576,7 @@ describe('TransformIterator', () => {
       });
 
       it('should remove itself as destination from the source', () => {
-        source.should.not.have.key(DESTINATION);
+        expect(source[DESTINATION]).to.be.undefined;
       });
     });
   });
