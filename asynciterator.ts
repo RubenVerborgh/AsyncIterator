@@ -1717,12 +1717,13 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
   @extends module:asynciterator.BufferedIterator
 */
 export class UnionIterator<T> extends BufferedIterator<T> {
+  // Fields are initialized such that all instances have the same shape
   // The first of the sources, which are linked in a circle in the order they were added
-  private _sources? : UnionSource<T>;
+  private _sources? : UnionSource<T> = undefined;
   private _sourceCount = 0;
-  private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> };
+  private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> } = undefined;
   // The last source that was attempted to read from, if any
-  private _currentSource? : UnionSource<T>;
+  private _currentSource? : UnionSource<T> = undefined;
   protected _destroySources: boolean;
 
   /**
@@ -1788,13 +1789,14 @@ export class UnionIterator<T> extends BufferedIterator<T> {
       source = wrap<T>(source) as any as InternalSource<T>;
     if (!source.done) {
       // Insert the source after the last one
-      const first = this._sources, added = { source } as UnionSource<T>;
+      // (all sources are created with the same fields in the same order, such that they have the same shape)
+      const first = this._sources;
+      const added = { source, previous: first?.previous, next: first, nextProductive: undefined } as UnionSource<T>;
       if (!first) {
-        this._sources = added.previous = added.next = added;
+        added.previous = added.next = added;
+        this._sources = added;
       }
       else {
-        added.previous = first.previous;
-        added.next = first;
         first.previous = first.previous.next = added;
       }
       this._sourceCount++;
@@ -1835,8 +1837,9 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     if (this._pending?.loading === false)
       this._loadSources();
 
-    // Try to read an item from every source
-    let item : T | null, productive: UnionSource<T>[] = [];
+    // Try to read an item from every source,
+    // linking the sources that had an item into a chain
+    let item : T | null, head : UnionSource<T> | undefined, tail : UnionSource<T> | undefined;
     for (let i = this._sourceCount; i > 0 && count > 0; i--) {
       // Pick the next source
       const current = this._currentSource = this._currentSource ? this._currentSource.next : this._sources!;
@@ -1850,28 +1853,47 @@ export class UnionIterator<T> extends BufferedIterator<T> {
       else if (source.readable !== false && (item = source.read()) !== null) {
         count--;
         this._push(item);
-        productive.push(current);
+        if (tail)
+          tail.nextProductive = current;
+        else
+          head = current;
+        tail = current;
       }
     }
 
     // Continue reading `count` items in round-robin order,
     // skipping the sources that had no items, as they will emit `readable` once they have
     const last = this._currentSource;
-    while (count > 0 && productive.length > 0) {
-      const sources = productive;
-      productive = [];
-      for (let i = 0; i < sources.length && count > 0; i++) {
-        const { source } = this._currentSource = sources[i];
+    while (count > 0 && head) {
+      let previous : UnionSource<T> | undefined;
+      for (let current : UnionSource<T> | undefined = head; current && count > 0;) {
+        const { source } = this._currentSource = current;
+        const next : UnionSource<T> | undefined = current.nextProductive;
         if (source.readable !== false && (item = source.read()) !== null) {
           count--;
           this._push(item);
-          productive.push(sources[i]);
+          previous = current;
         }
+        // Unlink sources without items
+        else {
+          current.nextProductive = undefined;
+          if (previous)
+            previous.nextProductive = next;
+          else
+            head = next;
+        }
+        current = next;
       }
     }
     // After a full round, reading continues where the first round ended
     if (count > 0)
       this._currentSource = last;
+    // Unlink the remaining chain, such that removed sources are not retained
+    while (head) {
+      const next : UnionSource<T> | undefined = head.nextProductive;
+      head.nextProductive = undefined;
+      head = next;
+    }
 
     // Close this iterator if all of its sources have been read
     if (!this._pending && this._sourceCount === 0)
@@ -2390,6 +2412,8 @@ interface UnionSource<T> {
   source: InternalSource<T>;
   previous: UnionSource<T>;
   next: UnionSource<T>;
+  // The next source that had items during the current read
+  nextProductive?: UnionSource<T>;
 }
 
 type InternalSource<T> =
