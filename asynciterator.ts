@@ -1695,10 +1695,6 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
     this._awaitingEvent = false;
   }
 
-  /**
-    Schedules `_fillBuffer` asynchronously,
-    unless the buffer will be filled by an event of the transformer or source.
-  */
   protected _fillBufferAsync() {
     if (!this._awaitingEvent)
       super._fillBufferAsync();
