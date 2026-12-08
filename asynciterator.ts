@@ -1687,8 +1687,6 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
       this.close();
     }
 
-    // If the transformer or source had no items left (rather than `count` items being read),
-    // they will emit an event once they have, which fills the buffer
     this._awaitingEvent = count >= 0;
     done();
     this._awaitingEvent = false;
