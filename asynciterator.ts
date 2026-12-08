@@ -1670,7 +1670,6 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
     head = transformerQueue[0];
     if (head) {
       const { transformer } = head;
-      // Only the first transformer is read, so only its other events lead to new items
       if (!head.listening) {
         head.listening = true;
         transformer.on('end', destinationFillBuffer);
