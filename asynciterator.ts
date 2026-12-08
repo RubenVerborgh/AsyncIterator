@@ -10,7 +10,6 @@ import type { Task, TaskScheduler } from './taskscheduler';
 
 let taskScheduler: TaskScheduler = createTaskScheduler();
 
-// The number of items a TransformIterator transforms synchronously before continuing in a new task
 const MAX_SYNCHRONOUS_TRANSFORMS = 100;
 
 // Export utilities for reuse
