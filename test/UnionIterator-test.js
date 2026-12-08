@@ -645,6 +645,67 @@ describe('UnionIterator', () => {
     });
   });
 
+  describe('a UnionIterator with sources that end at different times', () => {
+    it('should continue in round-robin order after the first source ends', async () => {
+      const iterator = new UnionIterator([range(0, 1), range(10, 13), range(20, 23)]);
+      (await toArray(iterator)).should.eql([0, 10, 20, 1, 11, 21, 12, 22, 13, 23]);
+    });
+
+    it('should continue in round-robin order after a middle source ends', async () => {
+      const iterator = new UnionIterator([range(0, 4), range(10, 10), range(20, 24), range(30, 31)]);
+      (await toArray(iterator)).should.eql([0, 10, 20, 30, 1, 21, 31, 2, 22, 3, 23, 4, 24]);
+    });
+
+    it('should continue in round-robin order after the last source ends', async () => {
+      const iterator = new UnionIterator([range(0, 4), range(10, 14), range(20, 20)]);
+      (await toArray(iterator)).should.eql([0, 10, 20, 1, 11, 2, 12, 3, 13, 4, 14]);
+    });
+
+    it('should continue in round-robin order with sources that are added dynamically', async () => {
+      const iterator = new UnionIterator(range(0, 5).map(i => range(i * 10, i * 10 + i)));
+      (await toArray(iterator)).should.eql([0, 10, 20, 30, 40, 50, 11, 21, 31, 41, 51,
+        22, 32, 42, 52, 33, 43, 53, 44, 54, 55]);
+    });
+  });
+
+  describe('a UnionIterator with a source that is not readable', () => {
+    let iterator, source;
+    before(async () => {
+      source = new BufferedIterator();
+      sinon.spy(source, 'read');
+      iterator = new UnionIterator([source, range(0, 2)]);
+      await new Promise(resolve => setImmediate(resolve));
+    });
+
+    it('should have read the readable source', () => {
+      iterator.read().should.equal(0);
+      iterator.read().should.equal(1);
+      iterator.read().should.equal(2);
+    });
+
+    it('should not have read the source that is not readable', () => {
+      source.read.should.not.have.been.called;
+    });
+
+    it('should read the source once it becomes readable', async () => {
+      source._push(3);
+      source.close();
+      (await toArray(iterator)).should.eql([3]);
+    });
+  });
+
+  it('should end when a source is destroyed', async () => {
+    const destroyed = new BufferedIterator();
+    const iterator = new UnionIterator([destroyed, range(0, 2)]);
+    destroyed.destroy();
+    (await toArray(iterator)).should.eql([0, 1, 2]);
+  });
+
+  it('should read many sources', async () => {
+    const iterator = new UnionIterator(range(0, 9999).map(i => range(i, i)));
+    (await toArray(iterator)).should.eql([...Array(10000).keys()]);
+  });
+
   it('should end when the end event of the source stream is delayed', async () => {
     const delayed = new AsyncIterator();
     const iterator = new UnionIterator(delayed);

@@ -1878,9 +1878,12 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
   @extends module:asynciterator.BufferedIterator
 */
 export class UnionIterator<T> extends BufferedIterator<T> {
-  private _sources : InternalSource<T>[] = [];
+  // The first of the sources, which are linked in a circle in the order they were added
+  private _sources? : UnionSource<T>;
+  private _sourceCount = 0;
   private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> };
-  private _currentSource = -1;
+  // The last source that was attempted to read from, if any
+  private _currentSource? : UnionSource<T>;
   protected _destroySources: boolean;
 
   /**
@@ -1945,7 +1948,17 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     if (isPromise(source))
       source = wrap<T>(source) as any as InternalSource<T>;
     if (!source.done) {
-      this._sources.push(source);
+      // Insert the source after the last one
+      const first = this._sources, added = { source } as UnionSource<T>;
+      if (!first) {
+        this._sources = added.previous = added.next = added;
+      }
+      else {
+        added.previous = first.previous;
+        added.next = first;
+        first.previous = first.previous.next = added;
+      }
+      this._sourceCount++;
       source[DESTINATION] = this;
       source.on('error', destinationEmitError);
       source.on('readable', destinationFillBuffer);
@@ -1955,13 +1968,26 @@ export class UnionIterator<T> extends BufferedIterator<T> {
 
   // Removes sources that will no longer emit items
   protected _removeEmptySources() {
-    this._sources = this._sources.filter((source, index) => {
-      // Adjust the index of the current source if needed
-      if (source.done && index <= this._currentSource)
-        this._currentSource--;
-      return !source.done;
-    });
+    // Reading removes ended sources when it encounters them,
+    // which avoids traversing all sources whenever one of them ends
     this._fillBuffer();
+  }
+
+  // Removes the given source from the circle of sources
+  private _removeSource(removed: UnionSource<T>) {
+    if (--this._sourceCount === 0) {
+      this._sources = this._currentSource = undefined;
+    }
+    else {
+      const { previous, next } = removed;
+      previous.next = next;
+      next.previous = previous;
+      // The current source moves back, such that the next source remains the same
+      if (removed === this._currentSource)
+        this._currentSource = removed === this._sources ? undefined : previous;
+      if (removed === this._sources)
+        this._sources = next;
+    }
   }
 
   // Reads items from the next sources
@@ -1970,24 +1996,46 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     if (this._pending?.loading === false)
       this._loadSources();
 
-    // Try to read `count` items
-    let lastCount = 0, item : T | null;
-    while (lastCount !== (lastCount = count)) {
-      // Try every source at least once
-      for (let i = 0; i < this._sources.length && count > 0; i++) {
-        // Pick the next source
-        this._currentSource = (this._currentSource + 1) % this._sources.length;
-        const source = this._sources[this._currentSource];
-        // Attempt to read an item from that source
-        if ((item = source.read()) !== null) {
-          count--;
-          this._push(item);
-        }
+    // Try to read an item from every source
+    let item : T | null, productive: UnionSource<T>[] = [];
+    for (let i = this._sourceCount; i > 0 && count > 0; i--) {
+      // Pick the next source
+      const current = this._currentSource = this._currentSource ? this._currentSource.next : this._sources!;
+      const { source } = current;
+      // Remove sources that will not emit items anymore
+      if (source.done) {
+        this._removeSource(current);
+      }
+      // Attempt to read an item from that source,
+      // unless it indicates that no items are available
+      else if (source.readable !== false && (item = source.read()) !== null) {
+        count--;
+        this._push(item);
+        productive.push(current);
       }
     }
 
+    // Continue reading `count` items in round-robin order,
+    // skipping the sources that had no items, as they will emit `readable` once they have
+    const last = this._currentSource;
+    while (count > 0 && productive.length > 0) {
+      const sources = productive;
+      productive = [];
+      for (let i = 0; i < sources.length && count > 0; i++) {
+        const { source } = this._currentSource = sources[i];
+        if (source.readable !== false && (item = source.read()) !== null) {
+          count--;
+          this._push(item);
+          productive.push(sources[i]);
+        }
+      }
+    }
+    // After a full round, reading continues where the first round ended
+    if (count > 0)
+      this._currentSource = last;
+
     // Close this iterator if all of its sources have been read
-    if (!this._pending && this._sources.length === 0)
+    if (!this._pending && this._sourceCount === 0)
       this.close();
     done();
   }
@@ -1997,8 +2045,8 @@ export class UnionIterator<T> extends BufferedIterator<T> {
 
     // Destroy all sources that are still readable
     if (this._destroySources) {
-      for (const source of this._sources)
-        source.destroy();
+      for (let i = this._sourceCount, current = this._sources; i > 0; i--, current = current!.next)
+        current!.source.destroy();
 
       // Also close the sources stream if applicable
       if (this._pending) {
@@ -2498,6 +2546,12 @@ type AsyncIteratorOrArray<T> =
 type SourceExpression<T> =
   MaybePromise<AsyncIterator<T>> |
   (() => MaybePromise<AsyncIterator<T>>);
+
+interface UnionSource<T> {
+  source: InternalSource<T>;
+  previous: UnionSource<T>;
+  next: UnionSource<T>;
+}
 
 type InternalSource<T> =
   AsyncIterator<T> & { [DESTINATION]?: AsyncIterator<any> };
