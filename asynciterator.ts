@@ -1854,8 +1854,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
       }
     }
 
-    // Continue reading `count` items in round-robin order,
-    // skipping the sources that had no items, as they will emit `readable` once they have
+    // Continue reading `count` items in round-robin order.
     const last = this._currentSource;
     while (count > 0 && head) {
       let previous : UnionSource<T> | undefined;
