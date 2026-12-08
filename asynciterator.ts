@@ -1717,8 +1717,6 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
   @extends module:asynciterator.BufferedIterator
 */
 export class UnionIterator<T> extends BufferedIterator<T> {
-  // Fields are initialized such that all instances have the same shape
-  // The first of the sources, which are linked in a circle in the order they were added
   private _sources? : UnionSource<T> = undefined;
   private _sourceCount = 0;
   private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> } = undefined;
