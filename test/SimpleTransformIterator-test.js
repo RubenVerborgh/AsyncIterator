@@ -1326,6 +1326,51 @@ describe('SimpleTransformIterator', () => {
     });
   });
 
+  describe('A SimpleTransformIterator with a synchronous transform function that pushes no items', () => {
+    let iterator, transform;
+    before(done => {
+      transform = sinon.spy((item, next) => next());
+      iterator = new SimpleTransformIterator(new ArrayIterator(new Array(250).fill(0)), { transform, autoStart: false });
+      scheduleTask(done);
+    });
+
+    describe('after a first read', () => {
+      // Later tasks can run before the tests, so the counts are taken within tasks
+      const callCounts = [];
+      before(done => {
+        expect(iterator.read()).to.be.null;
+        scheduleTask(() => {
+          callCounts.push(transform.callCount);
+          scheduleTask(() => {
+            callCounts.push(transform.callCount);
+            done();
+          });
+        });
+      });
+
+      it('should have transformed 100 items in a single task', () => {
+        callCounts[0].should.equal(100);
+      });
+
+      it('should have transformed 100 more items in the next task', () => {
+        callCounts[1].should.equal(200);
+      });
+    });
+
+    describe('after the source ends', () => {
+      before(done => {
+        if (iterator.done)
+          done();
+        else
+          iterator.on('end', done);
+      });
+
+      it('should have transformed all items', () => {
+        transform.should.have.callCount(250);
+      });
+    });
+  });
+
   describe('The AsyncIterator#transform function', () => {
     it('should be a function', () => {
       expect(AsyncIterator.prototype.transform).to.be.a('function');
