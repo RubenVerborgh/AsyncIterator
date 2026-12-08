@@ -1880,6 +1880,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
   private _sourceCount = 0;
   private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> } = undefined;
   private _currentSource? : UnionSource<T> = undefined;
+  private _maxActiveSources = Infinity;
   protected _destroySources: boolean;
 
   /**
@@ -1887,13 +1888,17 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     @param {module:asynciterator.AsyncIterator|Array} [sources] The sources to read from
     @param {object} [options] Settings of the iterator
     @param {boolean} [options.destroySource=true] Whether the sources should be destroyed when transformed iterator is closed or destroyed
+    @param {number} [options.maxActiveSources=Infinity] If sources are passed as an iterator, the maximum number of sources that have not ended, with further sources only read from the iterator when items are needed
   */
   constructor(sources: AsyncIteratorOrArray<AsyncIterator<T>> |
                        AsyncIteratorOrArray<Promise<AsyncIterator<T>>> |
                        AsyncIteratorOrArray<MaybePromise<AsyncIterator<T>>>,
-              options: BufferedIteratorOptions & { destroySources?: boolean } = {}) {
+              options: BufferedIteratorOptions & { destroySources?: boolean, maxActiveSources?: number } = {}) {
     super(options);
     const autoStart = options.autoStart !== false;
+    const { maxActiveSources = Infinity } = options;
+    if (Number.isFinite(maxActiveSources))
+      this._maxActiveSources = Math.max(Math.trunc(maxActiveSources), 1);
 
     // Sources have been passed as an iterator
     if (isEventEmitter(sources)) {
@@ -1928,10 +1933,16 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     }
     // Otherwise, set up source reading
     else {
-      sources.on('data', source => {
-        this._addSource(source as MaybePromise<InternalSource<T>>);
-        this._fillBufferAsync();
-      });
+      // With a maximum number of active sources, they are pulled when items are needed
+      if (this._maxActiveSources !== Infinity) {
+        sources.on('readable', () => this._fillBuffer());
+      }
+      else {
+        sources.on('data', source => {
+          this._addSource(source as MaybePromise<InternalSource<T>>);
+          this._fillBufferAsync();
+        });
+      }
       sources.on('end', () => {
         this._pending = undefined;
         this._fillBuffer();
@@ -1962,6 +1973,23 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     }
   }
 
+  // Starts loading sources if needed, and pulls sources until the maximum number of active sources is reached
+  protected _pullSources() {
+    if (!this._pending!.loading)
+      this._loadSources();
+    if (this._maxActiveSources !== Infinity) {
+      // Ended sources are no longer active
+      for (let i = this._sourceCount, current = this._sources; i > 0; i--, current = current!.next) {
+        if (current!.source.done)
+          this._removeSource(current!);
+      }
+      const sources = this._pending?.sources;
+      let source : MaybePromise<AsyncIterator<T>> | null;
+      while (sources && this._sourceCount < this._maxActiveSources && (source = sources.read()) !== null)
+        this._addSource(source as MaybePromise<InternalSource<T>>);
+    }
+  }
+
   // Removes sources that will no longer emit items
   protected _removeEmptySources() {
     this._fillBuffer();
@@ -1986,9 +2014,9 @@ export class UnionIterator<T> extends BufferedIterator<T> {
 
   // Reads items from the next sources
   protected _read(count: number, done: () => void): void {
-    // Start source loading if needed
-    if (this._pending?.loading === false)
-      this._loadSources();
+    // Load sources if needed
+    if (this._pending)
+      this._pullSources();
 
     // Try to read an item from every source,
     // and link the sources that had an item into a chain
