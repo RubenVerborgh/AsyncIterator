@@ -1013,15 +1013,17 @@ describe('ClonedIterator', () => {
         setImmediate(done);
       });
 
-      it('should return the item to that clone', () => {
-        item.should.equal('a');
+      it('should not return the item yet', () => {
+        expect(item).to.be.null;
       });
 
-      it('should make the other clone readable', () => {
+      it('should make both clones readable once the source emitted `readable`', () => {
+        clone1.readable.should.be.true;
         clone2.readable.should.be.true;
       });
 
-      it('should return the item to the other clone', () => {
+      it('should return the item to both clones', () => {
+        clone1.read().should.equal('a');
         clone2.read().should.equal('a');
       });
     });

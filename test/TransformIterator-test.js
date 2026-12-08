@@ -1705,21 +1705,31 @@ describe('TransformIterator', () => {
     });
 
     describe('when reading a new item before the source emits `readable`', () => {
-      let item, readableEvents = 0;
+      let item, sourceReads, readableEvents = 0;
       before(done => {
         iterator.on('readable', () => readableEvents++);
         sourceItems.push(5);
         source.readable = true;
+        sourceReads = source.read.callCount;
         item = iterator.read();
+        sourceReads = source.read.callCount - sourceReads;
         setImmediate(done);
       });
 
-      it('should return the new item', () => {
-        item.should.equal(5);
+      it('should not return the new item yet', () => {
+        expect(item).to.be.null;
       });
 
-      it('should have become readable to notify other consumers', () => {
+      it('should not have read the source', () => {
+        sourceReads.should.equal(0);
+      });
+
+      it('should have become readable once the source emitted `readable`', () => {
         readableEvents.should.equal(1);
+      });
+
+      it('should return the new item', () => {
+        iterator.read().should.equal(5);
       });
     });
 
@@ -1732,6 +1742,31 @@ describe('TransformIterator', () => {
       it('should have ended', () => {
         iterator.ended.should.be.true;
       });
+    });
+  });
+
+  describe('A TransformIterator that does not transform items, read before its buffer is filled', () => {
+    let iterator, item, readableEvents = 0;
+    before(done => {
+      iterator = new TransformIterator(new ArrayIterator([1, 2]));
+      iterator.on('readable', () => readableEvents++);
+      // Read after initialization, which schedules the first fill
+      scheduleTask(() => {
+        item = iterator.read();
+        setImmediate(done);
+      });
+    });
+
+    it('should return the first item', () => {
+      item.should.equal(1);
+    });
+
+    it('should have become readable', () => {
+      readableEvents.should.equal(1);
+    });
+
+    it('should return the second item', () => {
+      iterator.read().should.equal(2);
     });
   });
 
