@@ -1831,8 +1831,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     if (this._pending?.loading === false)
       this._loadSources();
 
-    // Try to read an item from every source,
-    // linking the sources that had an item into a chain
+    // Try to read `count` items
     let item : T | null, head : UnionSource<T> | undefined, tail : UnionSource<T> | undefined;
     for (let i = this._sourceCount; i > 0 && count > 0; i--) {
       // Pick the next source
