@@ -1436,8 +1436,7 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   }
 
   /**
-    Determines whether items can currently be read directly from the source,
-    which is the case if they are pushed as-is.
+    Determines whether items can currently be read directly from the source.
     @protected
   */
   protected _canReadDirectly() {
@@ -1674,8 +1673,7 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
   }
 
   /**
-    Determines whether items can currently be read directly from the source,
-    which is the case if they are not transformed asynchronously.
+    Determines whether items can currently be read directly from the source.
     @protected
   */
   protected _canReadDirectly() {
