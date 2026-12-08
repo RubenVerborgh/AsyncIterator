@@ -838,6 +838,37 @@ describe('UnionIterator', () => {
     });
   });
 
+  describe('a UnionIterator with maxActiveSources and a source that is destroyed', () => {
+    it('should pull the next source when another active source has items', async () => {
+      const sources = [new BufferedIterator(), new BufferedIterator(), range(2, 3)];
+      const iterator = new UnionIterator(new ArrayIterator(sources), { maxActiveSources: 2 });
+      const items = toArray(iterator);
+      await new Promise(resolve => setImmediate(resolve));
+      sources[0].destroy();
+      sources[1]._push(1);
+      sources[1].close();
+      (await items).sort().should.eql([1, 2, 3]);
+    });
+
+    it('should pull the next source when it is read', async () => {
+      const sources = [new BufferedIterator(), range(1, 2)], pulled = [];
+      const iterator = new UnionIterator(range(0, 1).map(i => {
+        pulled.push(i);
+        return sources[i];
+      }), { autoStart: false, maxActiveSources: 1 });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(iterator.read()).to.be.null;
+      await new Promise(resolve => setImmediate(resolve));
+      pulled.should.eql([0]);
+
+      sources[0].destroy();
+      expect(iterator.read()).to.be.null;
+      await new Promise(resolve => setImmediate(resolve));
+      pulled.should.eql([0, 1]);
+      (await toArray(iterator)).should.eql([1, 2]);
+    });
+  });
+
   it('should end with an empty iterator of sources and maxActiveSources without autoStart', async () => {
     const iterator = new UnionIterator(new EmptyIterator(), { autoStart: false, maxActiveSources: 1 });
     (await toArray(iterator)).should.eql([]);
