@@ -34,38 +34,43 @@ export function setTaskScheduler(scheduler: TaskScheduler): void {
   An iterator is initializing if it is preparing main item generation.
   It can already produce items.
   @type integer
+  @static
 */
-export const INIT = 1 << 0;
+const INIT = 1 << 0;
 
 /**
   ID of the OPEN state.
   An iterator is open if it can generate new items.
   @type integer
+  @static
 */
-export const OPEN = 1 << 1;
+const OPEN = 1 << 1;
 
 /**
   ID of the CLOSING state.
   An iterator is closing if item generation is pending but will not be scheduled again.
   @type integer
+  @static
 */
-export const CLOSING = 1 << 2;
+const CLOSING = 1 << 2;
 
 /**
   ID of the CLOSED state.
   An iterator is closed if it no longer actively generates new items.
   Items might still be available.
   @type integer
+  @static
 */
-export const CLOSED = 1 << 3;
+const CLOSED = 1 << 3;
 
 /**
   ID of the ENDED state.
   An iterator has ended if no further items will become available.
   The 'end' event is guaranteed to have been called when in this state.
   @type integer
+  @static
 */
-export const ENDED = 1 << 4;
+const ENDED = 1 << 4;
 
 /**
   ID of the DESTROYED state.
@@ -73,8 +78,12 @@ export const ENDED = 1 << 4;
   after calling {@link module:asynciterator.AsyncIterator#destroy}.
   The 'end' event has not been called, as pending elements were voided.
   @type integer
+  @static
 */
-export const DESTROYED = 1 << 5;
+const DESTROYED = 1 << 5;
+
+// Exported separately, as references to exported constants compile to slower property lookups in CommonJS
+export { INIT, OPEN, CLOSING, CLOSED, ENDED, DESTROYED };
 
 /**
   An asynchronous iterator provides pull-based access to a stream of objects.
@@ -895,8 +904,12 @@ export function identity<S>(item: S): typeof item {
   return item;
 }
 
-/** Key indicating the current consumer of a source. */
-export const DESTINATION = Symbol('destination');
+/**
+  Key indicating the current consumer of a source.
+  @static
+*/
+const DESTINATION = Symbol('destination');
+export { DESTINATION };
 
 
 /**
