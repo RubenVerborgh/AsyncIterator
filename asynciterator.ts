@@ -1720,7 +1720,6 @@ export class UnionIterator<T> extends BufferedIterator<T> {
   private _sources? : UnionSource<T> = undefined;
   private _sourceCount = 0;
   private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> } = undefined;
-  // The last source that was attempted to read from, if any
   private _currentSource? : UnionSource<T> = undefined;
   protected _destroySources: boolean;
 
