@@ -387,6 +387,28 @@ describe('MultiTransformIterator', () => {
     });
   });
 
+  describe('A MultiTransformIterator with a transformer that has no items left', () => {
+    let iterator, transformer;
+    before(async () => {
+      transformer = new BufferedIterator();
+      transformer._push('a');
+      iterator = new MultiTransformIterator(new ArrayIterator([1]), { multiTransform: () => transformer });
+      sinon.spy(iterator, '_read');
+      await new Promise(resolve => setImmediate(resolve));
+    });
+
+    it('should not have read again before the transformer has items', () => {
+      iterator._read.should.have.been.calledOnce;
+      iterator.read().should.equal('a');
+    });
+
+    it('should read again after the transformer has items', async () => {
+      transformer._push('b');
+      transformer.close();
+      (await iterator.toArray()).should.eql(['b']);
+    });
+  });
+
   describe('A MultiTransformIterator with transformers that never end', () => {
     let iterator, source, multiTransform;
     beforeEach(() => {
