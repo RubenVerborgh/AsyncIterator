@@ -1888,7 +1888,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     @param {module:asynciterator.AsyncIterator|Array} [sources] The sources to read from
     @param {object} [options] Settings of the iterator
     @param {boolean} [options.destroySource=true] Whether the sources should be destroyed when transformed iterator is closed or destroyed
-    @param {number} [options.maxActiveSources=Infinity] If sources are passed as an iterator, the maximum number of sources that have not ended, with further sources only read from the iterator when items are needed
+    @param {number} [options.maxActiveSources=Infinity] The maximum number of sources that will be read at the same time, if sources come from an iterator
   */
   constructor(sources: AsyncIteratorOrArray<AsyncIterator<T>> |
                        AsyncIteratorOrArray<Promise<AsyncIterator<T>>> |
