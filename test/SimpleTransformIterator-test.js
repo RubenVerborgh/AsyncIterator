@@ -1089,6 +1089,83 @@ describe('SimpleTransformIterator', () => {
     });
   });
 
+  describe('A SimpleTransformIterator that reads items directly from its source', () => {
+    let iterator, source;
+    before(done => {
+      source = new IntegerIterator({ start: 1, end: 20 });
+      sinon.spy(source, 'read');
+      iterator = new SimpleTransformIterator(source, {
+        autoStart: false,
+        filter: item => item % 2 === 0,
+        offset: 2,
+        limit: 5,
+        map: item => item === 8 ? null : item * 10,
+      });
+      captureEvents(iterator, 'end');
+      scheduleTask(done);
+    });
+
+    describe('when reading items synchronously', () => {
+      const items = [];
+      before(() => {
+        let item;
+        while ((item = iterator.read()) !== null)
+          items.push(item);
+      });
+
+      it('should return the filtered, mapped items within the bounds', () => {
+        items.should.deep.equal([60, 100, 120, 140]);
+      });
+
+      it('should have read the source until the limit was reached', () => {
+        source.read.should.have.callCount(14);
+        iterator._buffer.length.should.equal(0);
+      });
+    });
+
+    describe('after reading all items', () => {
+      before(done => {
+        if (iterator.ended)
+          done();
+        else
+          iterator.on('end', done);
+      });
+
+      it('should have emitted the `end` event', () => {
+        iterator._eventCounts.end.should.equal(1);
+      });
+    });
+  });
+
+  describe('A SimpleTransformIterator that reads items directly from its source with optional set to true', () => {
+    let iterator, source;
+    before(done => {
+      source = new IntegerIterator({ start: 1, end: 20 });
+      iterator = new SimpleTransformIterator(source, {
+        autoStart: false,
+        optional: true,
+        filter: item => item % 2 === 0,
+        offset: 2,
+        limit: 5,
+        map: item => item === 8 ? null : item * 10,
+      });
+      scheduleTask(done);
+    });
+
+    describe('when reading items synchronously', () => {
+      const items = [];
+      before(() => {
+        let item;
+        while ((item = iterator.read()) !== null)
+          items.push(item);
+      });
+
+      it('should return the original items that were mapped to null', () => {
+        items.should.deep.equal([60, 8, 100, 120, 140]);
+      });
+    });
+  });
+
   describe('The AsyncIterator#prepend function', () => {
     it('should be a function', () => {
       expect(AsyncIterator.prototype.prepend).to.be.a('function');
@@ -1322,6 +1399,51 @@ describe('SimpleTransformIterator', () => {
         it('should not have called `read` on the iterator', () => {
           iterator.read.should.not.have.been.called;
         });
+      });
+    });
+  });
+
+  describe('A SimpleTransformIterator with a synchronous transform function that pushes no items', () => {
+    let iterator, transform;
+    before(done => {
+      transform = sinon.spy((item, next) => next());
+      iterator = new SimpleTransformIterator(new ArrayIterator(new Array(250).fill(0)), { transform, autoStart: false });
+      scheduleTask(done);
+    });
+
+    describe('after a first read', () => {
+      // Later tasks can run before the tests, so the counts are taken within tasks
+      const callCounts = [];
+      before(done => {
+        expect(iterator.read()).to.be.null;
+        scheduleTask(() => {
+          callCounts.push(transform.callCount);
+          scheduleTask(() => {
+            callCounts.push(transform.callCount);
+            done();
+          });
+        });
+      });
+
+      it('should have transformed 100 items in a single task', () => {
+        callCounts[0].should.equal(100);
+      });
+
+      it('should have transformed 100 more items in the next task', () => {
+        callCounts[1].should.equal(200);
+      });
+    });
+
+    describe('after the source ends', () => {
+      before(done => {
+        if (iterator.done)
+          done();
+        else
+          iterator.on('end', done);
+      });
+
+      it('should have transformed all items', () => {
+        transform.should.have.callCount(250);
       });
     });
   });

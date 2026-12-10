@@ -10,8 +10,11 @@ import type { Task, TaskScheduler } from './taskscheduler';
 
 let taskScheduler: TaskScheduler = createTaskScheduler();
 
+const MAX_SYNCHRONOUS_TRANSFORMS = 100;
+
 // Export utilities for reuse
-export { LinkedList };
+// (re-exporting the import instead would make the CommonJS exports object slow to access)
+export { LinkedList } from './linkedlist';
 
 /** Schedules the given task for asynchronous execution. */
 export function scheduleTask(task: Task): void {
@@ -90,7 +93,27 @@ export class AsyncIterator<T> extends EventEmitter implements AsyncIterable<T> {
   constructor(initialState = OPEN) {
     super();
     this._state = initialState;
-    this.on('newListener', waitForDataListener);
+  }
+
+  on(eventName: string | symbol, listener: (...args: any[]) => void) {
+    super.on(eventName, listener);
+    if (eventName === 'data')
+      waitForDataListener.call(this);
+    return this;
+  }
+
+  addListener(eventName: string | symbol, listener: (...args: any[]) => void) {
+    super.addListener(eventName, listener);
+    if (eventName === 'data')
+      waitForDataListener.call(this);
+    return this;
+  }
+
+  prependListener(eventName: string | symbol, listener: (...args: any[]) => void) {
+    super.prependListener(eventName, listener);
+    if (eventName === 'data')
+      waitForDataListener.call(this);
+    return this;
   }
 
   /**
@@ -394,7 +417,7 @@ export class AsyncIterator<T> extends EventEmitter implements AsyncIterable<T> {
       // Remove _propertyCallbacks if no pending callbacks are left
       for (propertyName in propertyCallbacks)
         return;
-      delete this._propertyCallbacks;
+      this._propertyCallbacks = undefined;
     }
   }
 
@@ -642,10 +665,9 @@ export class AsyncIterator<T> extends EventEmitter implements AsyncIterable<T> {
 }
 
 // Starts emitting `data` events when `data` listeners are added
-function waitForDataListener(this: AsyncIterator<any>, eventName: string) {
-  if (eventName === 'data') {
-    this.removeListener('newListener', waitForDataListener);
-    addSingleListener(this, 'readable', emitData);
+function waitForDataListener(this: AsyncIterator<any>) {
+  if (!this.listeners('readable').includes(emitData)) {
+    this.on('readable', emitData);
     if (this.readable)
       taskScheduler(() => emitData.call(this));
   }
@@ -657,17 +679,8 @@ function emitData(this: AsyncIterator<any>) {
   while (this.listenerCount('data') !== 0 && (item = this.read()) !== null)
     this.emit('data', item);
   // Stop draining the source if there are no more `data` listeners
-  if (this.listenerCount('data') === 0 && !this.done) {
+  if (this.listenerCount('data') === 0 && !this.done)
     this.removeListener('readable', emitData);
-    addSingleListener(this, 'newListener', waitForDataListener);
-  }
-}
-
-// Adds the listener to the event, if it has not been added previously.
-function addSingleListener(source: EventEmitter, eventName: string,
-                           listener: (...args: any[]) => void) {
-  if (!source.listeners(eventName).includes(listener))
-    source.on(eventName, listener);
 }
 
 
@@ -760,7 +773,7 @@ export class ArrayIterator<T> extends AsyncIterator<T> {
         item = this._buffer[this._index++];
       // Close when all elements have been returned
       if (this._index === this._buffer.length) {
-        delete this._buffer;
+        this._buffer = undefined;
         this.close();
       }
       // Do need keep old items around indefinitely
@@ -779,7 +792,7 @@ export class ArrayIterator<T> extends AsyncIterator<T> {
 
   /* Called by {@link module:asynciterator.AsyncIterator#destroy} */
   protected _destroy(cause: Error | undefined, callback: (error?: Error) => void) {
-    delete this._buffer;
+    this._buffer = undefined;
     callback();
   }
 
@@ -949,7 +962,7 @@ export class MappingIterator<S, D = S> extends AsyncIterator<D> {
     this._source.removeListener('end', destinationClose);
     this._source.removeListener('error', destinationEmitError);
     this._source.removeListener('readable', destinationSetReadable);
-    delete this._source[DESTINATION];
+    this._source[DESTINATION] = undefined;
     if (this._destroySource)
       this._source.destroy();
     super._end(destroy);
@@ -973,7 +986,7 @@ function ensureSourceAvailable<S>(source?: AsyncIterator<S>, allowDestination = 
   @extends module:asynciterator.AsyncIterator
 */
 export class BufferedIterator<T> extends AsyncIterator<T> {
-  private _buffer: LinkedList<T> = new LinkedList<T>();
+  protected _buffer: LinkedList<T> = new LinkedList<T>();
   private _maxBufferSize = 4;
   protected _reading = true;
   protected _pushedCount = 0;
@@ -1254,6 +1267,8 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   protected _destroySource: boolean;
   protected _optional: boolean;
   protected _boundPush = (item: D) => this._push(item);
+  protected _transforming = false;
+  protected _transformed = false;
 
   /**
     Creates a new `TransformIterator`.
@@ -1327,7 +1342,7 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
     if (isFunction(this._createSource)) {
       // Assign the source after resolving
       Promise.resolve(this._createSource()).then(source => {
-        delete this._createSource;
+        this._createSource = undefined;
         this.source = source;
         this._fillBuffer();
       }, error => this.emit('error', error));
@@ -1354,12 +1369,91 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
   protected _read(count: number, done: () => void) {
     const next = () => {
       // Continue transforming until at least `count` items have been pushed
-      if (this._pushedCount < count && !this.closed)
-        taskScheduler(() => this._readAndTransform(next, done));
-      else
+      if (this._pushedCount >= count || this.closed)
         done();
+      else if (!this._continueSynchronously())
+        taskScheduler(() => this._transformLoop(next, done));
     };
-    this._readAndTransform(next, done);
+    this._transformLoop(next, done);
+  }
+
+  /**
+    Lets the running transformation loop, if any, transform the next item.
+    @protected
+    @returns {boolean} Whether the running loop transforms the next item
+  */
+  protected _continueSynchronously() {
+    this._transformed = this._transforming && !this._source?.closed;
+    return this._transformed;
+  }
+
+  /**
+    Reads and transforms items for as long as transformations complete synchronously.
+  */
+  private _transformLoop(next: () => void, done: () => void) {
+    let remaining = MAX_SYNCHRONOUS_TRANSFORMS;
+    do {
+      this._transformed = false;
+      this._transforming = true;
+      this._readAndTransform(next, done);
+      this._transforming = false;
+    } while (this._transformed && --remaining !== 0);
+    // Continue in a new task, such that transformations without results do not block other tasks
+    if (this._transformed)
+      taskScheduler(() => this._transformLoop(next, done));
+  }
+
+  /**
+    Tries to read the next item from the iterator.
+    If no items are buffered and items can be read directly from the source,
+    the next item is read from the source without buffering it.
+    @returns {object?} The next item, or `null` if none is available
+  */
+  read(): D | null {
+    const { _source: source } = this;
+    if (source && this._state === OPEN && !this._transforming && this._canReadDirectly()) {
+      this._sourceStarted = true;
+      // Only buffers larger than the default are refilled, as they preload items on purpose
+      const buffer = this._buffer;
+      if (!buffer.empty)
+        return this.maxBufferSize <= 4 ? buffer.shift()! : super.read();
+      // Unless a fill is pending, the source only has items once it emits `readable`, which fills the buffer
+      if (!this.readable && !this._reading)
+        return null;
+      const item = this._readDirectly(source);
+      if (item !== null) {
+        // Notify consumers that read `null` before, as the buffer would have
+        if (!this.readable)
+          this.readable = true;
+        return item;
+      }
+      if (this._state === OPEN) {
+        this.readable = false;
+        return null;
+      }
+    }
+    return super.read();
+  }
+
+  /**
+    Determines whether items can currently be read directly from the source.
+    @protected
+  */
+  protected _canReadDirectly() {
+    const { prototype } = TransformIterator;
+    return this._transform === prototype._transform && this._read === prototype._read &&
+      this._readAndTransform === prototype._readAndTransform &&
+      this._optionalTransform === prototype._optionalTransform && this._push === prototype._push;
+  }
+
+  /**
+    Reads the next item directly from the source.
+    @protected
+    @param {module:asynciterator.AsyncIterator} source The source to read from
+    @returns {object?} The next item, or `null` if none is available
+  */
+  protected _readDirectly(source: AsyncIterator<S>): D | null {
+    return source.read() as any as D | null;
   }
 
   /**
@@ -1420,7 +1514,7 @@ export class TransformIterator<S, D = S> extends BufferedIterator<D> {
       source.removeListener('end', destinationCloseWhenDone);
       source.removeListener('error', destinationEmitError);
       source.removeListener('readable', destinationFillBuffer);
-      delete source[DESTINATION];
+      source[DESTINATION] = undefined;
       if (this._destroySource)
         source.destroy();
     }
@@ -1509,11 +1603,27 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
 
   /* Tries to read and transform items */
   protected _read(count: number, done: () => void) {
-    const next = () => this._readAndTransformSimple(count, nextAsync, done);
-    this._readAndTransformSimple(count, nextAsync, done);
-    function nextAsync() {
-      taskScheduler(next);
-    }
+    const next = () => {
+      if (!this._continueSynchronously())
+        taskScheduler(() => this._transformSimpleLoop(count, next, done));
+    };
+    this._transformSimpleLoop(count, next, done);
+  }
+
+  /**
+    Reads and transforms items for as long as transformations complete synchronously.
+  */
+  private _transformSimpleLoop(count: number, next: () => void, done: () => void) {
+    let remaining = MAX_SYNCHRONOUS_TRANSFORMS;
+    do {
+      this._transformed = false;
+      this._transforming = true;
+      this._readAndTransformSimple(count, next, done);
+      this._transforming = false;
+    } while (this._transformed && --remaining !== 0);
+    // Continue in a new task, such that transformations without results do not block other tasks
+    if (this._transformed)
+      taskScheduler(() => this._transformSimpleLoop(count, next, done));
   }
 
   /* Reads and transform items */
@@ -1562,16 +1672,53 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
     done();
   }
 
+  /**
+    Determines whether items can currently be read directly from the source.
+    @protected
+  */
+  protected _canReadDirectly() {
+    const { prototype } = SimpleTransformIterator;
+    return this._limit !== 0 && !isFunction(this._transform) && this._read === prototype._read &&
+      this._readAndTransformSimple === prototype._readAndTransformSimple && this._push === prototype._push;
+  }
+
+  /**
+    Reads the next item directly from the source.
+    @protected
+    @param {module:asynciterator.AsyncIterator} source The source to read from
+    @returns {object?} The next item, or `null` if none is available
+  */
+  protected _readDirectly(source: AsyncIterator<S>): D | null {
+    let item;
+    while (!this.closed && (item = source.read()) !== null) {
+      // Verify the item passes the filter and we've reached the offset
+      if (!this._filter(item) || this._offset !== 0 && this._offset--)
+        continue;
+
+      // Synchronously map the item, using the original item if the mapping was optional
+      let mappedItem = typeof this._map === 'undefined' ? item as any as D : this._map(item);
+      if (mappedItem === null && this._optional)
+        mappedItem = item as any as D;
+
+      // Stop when we've reached the limit
+      if (--this._limit === 0)
+        this.close();
+      if (mappedItem !== null)
+        return mappedItem;
+    }
+    return null;
+  }
+
   // Prepends items to the iterator
   protected _begin(done: () => void) {
     this._insert(this._prepender, done);
-    delete this._prepender;
+    this._prepender = undefined;
   }
 
   // Appends items to the iterator
   protected _flush(done: () => void) {
     this._insert(this._appender, done);
-    delete this._appender;
+    this._appender = undefined;
   }
 
   // Inserts items in the iterator
@@ -1599,7 +1746,8 @@ export class SimpleTransformIterator<S, D = S> extends TransformIterator<S, D> {
   @extends module:asynciterator.TransformIterator
 */
 export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
-  private _transformerQueue: { item: S | null, transformer: InternalSource<D> }[] = [];
+  private _transformerQueue: { item: S | null, transformer: InternalSource<D>, listening?: boolean }[] = [];
+  private _awaitingEvent = false;
 
   /**
    Creates a new `MultiTransformIterator`.
@@ -1657,12 +1805,10 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
       item = source.read();
       if (item === null)
         break;
-      // Create the transformer and listen to its events
+      // Create the transformer and listen to its errors
       const transformer = (this._createTransformer(item) ||
         new EmptyIterator()) as InternalSource<D>;
       transformer[DESTINATION] = this;
-      transformer.on('end', destinationFillBuffer);
-      transformer.on('readable', destinationFillBuffer);
       transformer.on('error', destinationEmitError);
       transformerQueue.push({ transformer, item });
     }
@@ -1671,6 +1817,11 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
     head = transformerQueue[0];
     if (head) {
       const { transformer } = head;
+      if (!head.listening) {
+        head.listening = true;
+        transformer.on('end', destinationFillBuffer);
+        transformer.on('readable', destinationFillBuffer);
+      }
       while (count-- > 0 && (item = transformer.read()) !== null) {
         this._push(item);
         // If a transformed item was pushed, no need to push the original anymore
@@ -1682,7 +1833,15 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
     else if (source && source.done) {
       this.close();
     }
+
+    this._awaitingEvent = count >= 0;
     done();
+    this._awaitingEvent = false;
+  }
+
+  protected _fillBufferAsync() {
+    if (!this._awaitingEvent)
+      super._fillBufferAsync();
   }
 
   /**
@@ -1717,9 +1876,11 @@ export class MultiTransformIterator<S, D = S> extends TransformIterator<S, D> {
   @extends module:asynciterator.BufferedIterator
 */
 export class UnionIterator<T> extends BufferedIterator<T> {
-  private _sources : InternalSource<T>[] = [];
-  private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> };
-  private _currentSource = -1;
+  private _sources? : UnionSource<T> = undefined;
+  private _sourceCount = 0;
+  private _pending? : { loading: boolean, sources?: AsyncIterator<MaybePromise<AsyncIterator<T>>> } = undefined;
+  private _currentSource? : UnionSource<T> = undefined;
+  private _maxActiveSources = Infinity;
   protected _destroySources: boolean;
 
   /**
@@ -1727,13 +1888,17 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     @param {module:asynciterator.AsyncIterator|Array} [sources] The sources to read from
     @param {object} [options] Settings of the iterator
     @param {boolean} [options.destroySource=true] Whether the sources should be destroyed when transformed iterator is closed or destroyed
+    @param {number} [options.maxActiveSources=Infinity] The maximum number of sources that will be read at the same time, if sources come from an iterator
   */
   constructor(sources: AsyncIteratorOrArray<AsyncIterator<T>> |
                        AsyncIteratorOrArray<Promise<AsyncIterator<T>>> |
                        AsyncIteratorOrArray<MaybePromise<AsyncIterator<T>>>,
-              options: BufferedIteratorOptions & { destroySources?: boolean } = {}) {
+              options: BufferedIteratorOptions & { destroySources?: boolean, maxActiveSources?: number } = {}) {
     super(options);
     const autoStart = options.autoStart !== false;
+    const { maxActiveSources = Infinity } = options;
+    if (Number.isFinite(maxActiveSources))
+      this._maxActiveSources = Math.max(Math.trunc(maxActiveSources), 1);
 
     // Sources have been passed as an iterator
     if (isEventEmitter(sources)) {
@@ -1763,17 +1928,23 @@ export class UnionIterator<T> extends BufferedIterator<T> {
 
     // Close immediately if done
     if (sources.done) {
-      delete this._pending;
+      this._pending = undefined;
       this.close();
     }
     // Otherwise, set up source reading
     else {
-      sources.on('data', source => {
-        this._addSource(source as MaybePromise<InternalSource<T>>);
-        this._fillBufferAsync();
-      });
+      // With a maximum number of active sources, they are pulled when items are needed
+      if (this._maxActiveSources !== Infinity) {
+        sources.on('readable', () => this._fillBuffer());
+      }
+      else {
+        sources.on('data', source => {
+          this._addSource(source as MaybePromise<InternalSource<T>>);
+          this._fillBufferAsync();
+        });
+      }
       sources.on('end', () => {
-        delete this._pending;
+        this._pending = undefined;
         this._fillBuffer();
       });
     }
@@ -1784,7 +1955,17 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     if (isPromise(source))
       source = wrap<T>(source) as any as InternalSource<T>;
     if (!source.done) {
-      this._sources.push(source);
+      // Insert the source after the last one
+      const first = this._sources;
+      const added = { source, previous: first?.previous, next: first, nextProductive: undefined } as UnionSource<T>;
+      if (!first) {
+        added.previous = added.next = added;
+        this._sources = added;
+      }
+      else {
+        first.previous = first.previous.next = added;
+      }
+      this._sourceCount++;
       source[DESTINATION] = this;
       source.on('error', destinationEmitError);
       source.on('readable', destinationFillBuffer);
@@ -1792,41 +1973,110 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     }
   }
 
+  // Starts loading sources if needed, and pulls sources until the maximum number of active sources is reached
+  protected _pullSources() {
+    if (!this._pending!.loading)
+      this._loadSources();
+    if (this._maxActiveSources !== Infinity) {
+      // Ended sources are no longer active
+      for (let i = this._sourceCount, current = this._sources; i > 0; i--, current = current!.next) {
+        if (current!.source.done)
+          this._removeSource(current!);
+      }
+      const sources = this._pending?.sources;
+      let source : MaybePromise<AsyncIterator<T>> | null;
+      while (sources && this._sourceCount < this._maxActiveSources && (source = sources.read()) !== null)
+        this._addSource(source as MaybePromise<InternalSource<T>>);
+    }
+  }
+
   // Removes sources that will no longer emit items
   protected _removeEmptySources() {
-    this._sources = this._sources.filter((source, index) => {
-      // Adjust the index of the current source if needed
-      if (source.done && index <= this._currentSource)
-        this._currentSource--;
-      return !source.done;
-    });
     this._fillBuffer();
+  }
+
+  // Removes the given source from the circle of sources
+  private _removeSource(removed: UnionSource<T>) {
+    if (--this._sourceCount === 0) {
+      this._sources = this._currentSource = undefined;
+    }
+    else {
+      const { previous, next } = removed;
+      previous.next = next;
+      next.previous = previous;
+      // The current source moves back, such that the next source remains the same
+      if (removed === this._currentSource)
+        this._currentSource = removed === this._sources ? undefined : previous;
+      if (removed === this._sources)
+        this._sources = next;
+    }
   }
 
   // Reads items from the next sources
   protected _read(count: number, done: () => void): void {
-    // Start source loading if needed
-    if (this._pending?.loading === false)
-      this._loadSources();
+    // Load sources if needed
+    if (this._pending)
+      this._pullSources();
 
-    // Try to read `count` items
-    let lastCount = 0, item : T | null;
-    while (lastCount !== (lastCount = count)) {
-      // Try every source at least once
-      for (let i = 0; i < this._sources.length && count > 0; i++) {
-        // Pick the next source
-        this._currentSource = (this._currentSource + 1) % this._sources.length;
-        const source = this._sources[this._currentSource];
-        // Attempt to read an item from that source
-        if ((item = source.read()) !== null) {
-          count--;
-          this._push(item);
-        }
+    // Try to read an item from every source,
+    // and link the sources that had an item into a chain
+    let item : T | null, head : UnionSource<T> | undefined, tail : UnionSource<T> | undefined;
+    for (let i = this._sourceCount; i > 0 && count > 0; i--) {
+      // Pick the next source
+      const current = this._currentSource = this._currentSource ? this._currentSource.next : this._sources!;
+      const { source } = current;
+      // Remove sources that will not emit items anymore
+      if (source.done) {
+        this._removeSource(current);
+      }
+      // Attempt to read an item from that source,
+      // unless it indicates that no items are available
+      else if (source.readable !== false && (item = source.read()) !== null) {
+        count--;
+        this._push(item);
+        if (tail)
+          tail.nextProductive = current;
+        else
+          head = current;
+        tail = current;
       }
     }
 
+    // Continue reading `count` items in round-robin order.
+    const last = this._currentSource;
+    while (count > 0 && head) {
+      let previous : UnionSource<T> | undefined;
+      for (let current : UnionSource<T> | undefined = head; current && count > 0;) {
+        const { source } = this._currentSource = current;
+        const next : UnionSource<T> | undefined = current.nextProductive;
+        if (source.readable !== false && (item = source.read()) !== null) {
+          count--;
+          this._push(item);
+          previous = current;
+        }
+        // Unlink sources without items
+        else {
+          current.nextProductive = undefined;
+          if (previous)
+            previous.nextProductive = next;
+          else
+            head = next;
+        }
+        current = next;
+      }
+    }
+    // After a full round, reading continues where the first round ended
+    if (count > 0)
+      this._currentSource = last;
+    // Unlink the remaining chain, such that removed sources are not retained
+    while (head) {
+      const next : UnionSource<T> | undefined = head.nextProductive;
+      head.nextProductive = undefined;
+      head = next;
+    }
+
     // Close this iterator if all of its sources have been read
-    if (!this._pending && this._sources.length === 0)
+    if (!this._pending && this._sourceCount === 0)
       this.close();
     done();
   }
@@ -1836,13 +2086,13 @@ export class UnionIterator<T> extends BufferedIterator<T> {
 
     // Destroy all sources that are still readable
     if (this._destroySources) {
-      for (const source of this._sources)
-        source.destroy();
+      for (let i = this._sourceCount, current = this._sources; i > 0; i--, current = current!.next)
+        current!.source.destroy();
 
       // Also close the sources stream if applicable
       if (this._pending) {
         this._pending!.sources!.destroy();
-        delete this._pending;
+        this._pending = undefined;
       }
     }
   }
@@ -2136,6 +2386,20 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
         }
         return null;
       };
+      // Close an unfinished iterator, as `for...of` does on `break`;
+      // clear it first so its cleanup code cannot re-enter it
+      source.destroy = () => {
+        const unfinishedIterator = iterator;
+        iterator = null;
+        if (unfinishedIterator !== null && isFunction(unfinishedIterator.return)) {
+          try {
+            unfinishedIterator.return();
+          }
+          catch (error) {
+            this.emit('error', error);
+          }
+        }
+      };
     }
     // Process any other readable source
     else {
@@ -2176,7 +2440,7 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
       this._source.removeListener('end', destinationClose);
       this._source.removeListener('error', destinationEmitError);
       this._source.removeListener('readable', destinationSetReadable);
-      delete this._source[DESTINATION];
+      this._source[DESTINATION] = undefined;
 
       if (this._destroySource && isFunction(this._source.destroy))
         this._source.destroy();
@@ -2194,6 +2458,7 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
   @function
   @param [source] The source this iterator generates items from
   @param {object} [options] Settings of the iterator
+  @param {boolean} [options.destroySource=true] Whether the source should be destroyed when this iterator is closed or destroyed; an unfinished sync iterator is closed with `return()`
   @returns {module:asynciterator.AsyncIterator} A new iterator with the items from the given iterator
 */
 export function wrap<T>(source?: MaybePromise<IterableSource<T>> | null,
@@ -2338,6 +2603,14 @@ type AsyncIteratorOrArray<T> =
 type SourceExpression<T> =
   MaybePromise<AsyncIterator<T>> |
   (() => MaybePromise<AsyncIterator<T>>);
+
+interface UnionSource<T> {
+  source: InternalSource<T>;
+  previous: UnionSource<T>;
+  next: UnionSource<T>;
+  // The next source that had items during the current read
+  nextProductive?: UnionSource<T>;
+}
 
 type InternalSource<T> =
   AsyncIterator<T> & { [DESTINATION]?: AsyncIterator<any> };

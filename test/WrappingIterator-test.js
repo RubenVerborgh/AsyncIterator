@@ -747,4 +747,71 @@ describe('wrap', () => {
       });
     });
   });
+
+  describe('with a generator source', () => {
+    let source;
+    beforeEach(() => {
+      source = (function * () {
+        yield 1;
+        yield 2;
+      }());
+      sinon.spy(source, 'return');
+    });
+
+    it('should return the generator when destroyed early', () => {
+      const iterator = wrap(source);
+      iterator.read();
+      iterator.destroy();
+      source.return.should.have.been.calledOnce;
+    });
+
+    it('should return the generator when closed early', done => {
+      const iterator = wrap(source);
+      iterator.read();
+      iterator.on('end', () => {
+        source.return.should.have.been.calledOnce;
+        done();
+      });
+      iterator.close();
+    });
+
+    it('should return the generator when destroyed before its promise resolves', async () => {
+      const sourcePromise = Promise.resolve(source);
+      wrap(sourcePromise).destroy();
+      await sourcePromise;
+      source.return.should.have.been.calledOnce;
+    });
+
+    it('should return the generator when wrapped with buffering options and destroyed early', () => {
+      wrap(source, { maxBufferSize: 1 }).destroy();
+      source.return.should.have.been.calledOnce;
+    });
+
+    it('should not return the generator when destroySource is false', () => {
+      const iterator = wrap(source, { destroySource: false });
+      iterator.read();
+      iterator.destroy();
+      source.return.should.not.have.been.called;
+    });
+
+    it('should not return the generator when it ends by itself', async () => {
+      expect(await wrap(source).toArray()).to.deep.equal([1, 2]);
+      source.return.should.not.have.been.called;
+    });
+  });
+
+  describe('with an iterator source whose return throws', () => {
+    it('should emit the error and still end when closed early', done => {
+      const returnError = new Error('return failed');
+      const iterator = wrap({ next: () => ({ value: 1 }), return: () => { throw returnError; } });
+      const emittedErrors = [];
+      iterator.read();
+      iterator.on('error', error => emittedErrors.push(error));
+      iterator.on('end', () => {
+        emittedErrors.should.deep.equal([returnError]);
+        done();
+      });
+      iterator.close();
+    });
+  });
 });
