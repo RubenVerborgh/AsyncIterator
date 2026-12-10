@@ -201,15 +201,10 @@ describe('WrappingIterator', () => {
     });
 
     describe('after the source becomes readable again', () => {
-      let readableEmitted;
       before(done => {
-        iterator.once('readable', () => { readableEmitted = true; done(); });
+        iterator.once('readable', done);
         nextSourceItem = 'second';
         source.readable = true;
-      });
-
-      it('should have emitted readable', () => {
-        expect(readableEmitted).to.be.true;
       });
 
       it('should return the next item upon read', () => {
