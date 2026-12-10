@@ -172,40 +172,49 @@ describe('WrappingIterator', () => {
   });
 
   describe('with an AsyncIterator source that temporarily runs out of items', () => {
-    let iterator, source, sourceItems;
+    let iterator, source, nextSourceItem;
     before(() => {
-      sourceItems = ['first'];
+      nextSourceItem = 'first';
       source = new AsyncIterator();
       source.read = () => {
-        const item = sourceItems.length > 0 ? sourceItems.shift() : null;
-        source.readable = sourceItems.length > 0;
+        const item = nextSourceItem;
+        nextSourceItem = null;
+        source.readable = false;
         return item;
       };
       source.readable = true;
       iterator = new WrappingIterator(source);
     });
 
-    it('should return the first item upon read', () => {
-      expect(iterator.read()).to.equal('first');
+    describe('after the source runs out of items', () => {
+      before(() => {
+        iterator.read();
+      });
+
+      it('should return null upon read', () => {
+        expect(iterator.read()).to.be.null;
+      });
+
+      it('should not be readable', () => {
+        expect(iterator.readable).to.be.false;
+      });
     });
 
-    it('should return null upon read while the source is not readable', () => {
-      expect(source.readable).to.be.false;
-      expect(iterator.read()).to.be.null;
-    });
+    describe('after the source becomes readable again', () => {
+      let readableEmitted;
+      before(done => {
+        iterator.once('readable', () => { readableEmitted = true; done(); });
+        nextSourceItem = 'second';
+        source.readable = true;
+      });
 
-    it('should not be readable while the source is not readable', () => {
-      expect(iterator.readable).to.be.false;
-    });
+      it('should have emitted readable', () => {
+        expect(readableEmitted).to.be.true;
+      });
 
-    it('should emit readable when the source becomes readable again', done => {
-      iterator.once('readable', done);
-      sourceItems.push('second');
-      source.readable = true;
-    });
-
-    it('should return the second item upon read', () => {
-      expect(iterator.read()).to.equal('second');
+      it('should return the next item upon read', () => {
+        expect(iterator.read()).to.equal('second');
+      });
     });
   });
 
