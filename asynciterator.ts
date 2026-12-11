@@ -2429,8 +2429,9 @@ export class WrappingIterator<T> extends AsyncIterator<T> {
       const item = this._source.read();
       if (item !== null)
         return item;
-      this.readable = false;
     }
+    // Clear the flag so the source's next readable event is propagated
+    this.readable = false;
     return null;
   }
 

@@ -171,6 +171,48 @@ describe('WrappingIterator', () => {
     });
   });
 
+  describe('with an AsyncIterator source that temporarily runs out of items', () => {
+    let iterator, source, nextSourceItem;
+    before(() => {
+      nextSourceItem = 'first';
+      source = new AsyncIterator();
+      source.read = () => {
+        const item = nextSourceItem;
+        nextSourceItem = null;
+        source.readable = false;
+        return item;
+      };
+      source.readable = true;
+      iterator = new WrappingIterator(source);
+    });
+
+    describe('after the source runs out of items', () => {
+      before(() => {
+        iterator.read();
+      });
+
+      it('should return null upon read', () => {
+        expect(iterator.read()).to.be.null;
+      });
+
+      it('should not be readable', () => {
+        expect(iterator.readable).to.be.false;
+      });
+    });
+
+    describe('after the source becomes readable again', () => {
+      before(done => {
+        iterator.once('readable', done);
+        nextSourceItem = 'second';
+        source.readable = true;
+      });
+
+      it('should return the next item upon read', () => {
+        expect(iterator.read()).to.equal('second');
+      });
+    });
+  });
+
   describe('with an empty iterable', () => {
     let iterator;
     before(() => { iterator = fromIterable((function * () { /* empty */ })()); });
