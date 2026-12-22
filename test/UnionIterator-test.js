@@ -925,6 +925,21 @@ describe('UnionIterator', () => {
     (await toArray(iterator)).should.eql([...Array(10000).keys()]);
   });
 
+  it('should end when closed while sources are still being added', async () => {
+    const sources = new BufferedIterator();
+    const iterator = new UnionIterator(sources);
+    sources._push(range(0, 0));
+    await new Promise(resolve => iterator.once('readable', resolve));
+
+    iterator.close();
+    sources._push(range(1, 1));
+    await new Promise(resolve => {
+      iterator.on('end', resolve);
+      // Read the last item right after the union received another source
+      sources.once('data', () => iterator.read().should.equal(0));
+    });
+  });
+
   it('should end when the end event of the source stream is delayed', async () => {
     const delayed = new AsyncIterator();
     const iterator = new UnionIterator(delayed);

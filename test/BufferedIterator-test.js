@@ -1057,6 +1057,15 @@ describe('BufferedIterator', () => {
       return captureEvents(iterator, 'readable', 'end');
     }
 
+    it('should end if a fill is scheduled right before the last item is read', done => {
+      const iterator = createIterator();
+      iterator.on('end', done);
+      iterator.once('readable', () => {
+        iterator._fillBufferAsync();
+        iterator.read().should.equal('a');
+      });
+    });
+
     describe('without autoStart', () => {
       let iterator;
       before(() => { iterator = createIterator({ autoStart: false }); });
