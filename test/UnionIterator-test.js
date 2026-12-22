@@ -897,6 +897,29 @@ describe('UnionIterator', () => {
     (await toArray(iterator)).should.eql([0, 1, 2]);
   });
 
+  for (const method of ['_end', 'destroy']) {
+    describe(`a UnionIterator with a source that calls ${method} while it is read`, () => {
+      let source;
+      beforeEach(() => {
+        source = new AsyncIterator();
+        source.readable = true;
+        source.read = () => {
+          source[method]();
+          return null;
+        };
+      });
+
+      it('should end', async () => {
+        (await toArray(new UnionIterator([source]))).should.eql([]);
+      });
+
+      it('should pull the next source with maxActiveSources', async () => {
+        const sources = new ArrayIterator([source, range(0, 1)]);
+        (await toArray(new UnionIterator(sources, { maxActiveSources: 1 }))).should.eql([0, 1]);
+      });
+    });
+  }
+
   it('should read many sources', async () => {
     const iterator = new UnionIterator(range(0, 9999).map(i => range(i, i)));
     (await toArray(iterator)).should.eql([...Array(10000).keys()]);
