@@ -2012,6 +2012,15 @@ export class UnionIterator<T> extends BufferedIterator<T> {
     }
   }
 
+  // Reads an item from the given source, unless it indicates that no items are available
+  private _readSource(source: InternalSource<T>): T | null {
+    const item = source.readable !== false ? source.read() : null;
+    // The end of a source goes unnoticed during a read, so schedule another one to remove that source
+    if (item === null && source.done)
+      taskScheduler(() => this._fillBuffer());
+    return item;
+  }
+
   // Reads items from the next sources
   protected _read(count: number, done: () => void): void {
     // Load sources if needed
@@ -2029,9 +2038,8 @@ export class UnionIterator<T> extends BufferedIterator<T> {
       if (source.done) {
         this._removeSource(current);
       }
-      // Attempt to read an item from that source,
-      // unless it indicates that no items are available
-      else if (source.readable !== false && (item = source.read()) !== null) {
+      // Attempt to read an item from that source
+      else if ((item = this._readSource(source)) !== null) {
         count--;
         this._push(item);
         if (tail)
@@ -2049,7 +2057,7 @@ export class UnionIterator<T> extends BufferedIterator<T> {
       for (let current : UnionSource<T> | undefined = head; current && count > 0;) {
         const { source } = this._currentSource = current;
         const next : UnionSource<T> | undefined = current.nextProductive;
-        if (source.readable !== false && (item = source.read()) !== null) {
+        if ((item = this._readSource(source)) !== null) {
           count--;
           this._push(item);
           previous = current;
