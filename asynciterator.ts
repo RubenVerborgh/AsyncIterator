@@ -1179,8 +1179,9 @@ export class BufferedIterator<T> extends AsyncIterator<T> {
     Schedules `_fillBuffer` asynchronously.
   */
   protected _fillBufferAsync() {
-    // Acquire reading lock to avoid recursive reads
-    if (!this._reading) {
+    // Acquire reading lock to avoid recursive reads.
+    // Once CLOSED, there is nothing to fill, and the lock would keep `read` from ending the iterator
+    if (!this._reading && this._state < CLOSED) {
       this._reading = true;
       taskScheduler(() => {
         // Release reading lock so _fillBuffer` can take it
